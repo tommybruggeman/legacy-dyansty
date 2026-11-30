@@ -55,7 +55,7 @@ appId: com.tommybruggeman.legacydynasty
       visible: ".*[Aa]sk your assistant GM.*"
     commands:
       - tapOn: ".*[Aa]sk your assistant GM.*"
-      - inputText: "What are my playoff odds, and what should I do about them?"
+      - inputText: "Who is the best free agent I can add this week?"
       - tapOn:
           text: "↑"
           optional: true
