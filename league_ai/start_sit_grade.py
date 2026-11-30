@@ -346,8 +346,54 @@ def missing_variants(client: Any, week_lines: Callable[[int, int], Mapping[str, 
     }
 
 
-def run_league(client: Any, league_id: str, sleeper_league_id: str, variants: bool = True) -> dict[str, Any]:
-    """variants=False skips the experimental signals (the weekly scorecard only needs the engine and the owners)."""
+def blend_variants(week_lines: Callable[[int, int], Mapping[str, Mapping[str, Any]]], coverage: dict[str, int] | None = None
+                   ) -> dict[str, Callable[[int, int, str, float], float | None]]:
+    """league_ai.projection_sources as grader variants: ESPN's projection and expected points from past usage, alone and
+    blended with the engine's number. A player a source doesn't cover keeps the engine's number, so every variant is
+    graded on the same calls."""
+    from league_ai import projection_sources as ps
+    from pipeline.nfl_data.crosswalk import CROSSWALK_URL, Crosswalk
+    from pipeline.nfl_data.common import fetch_text
+
+    try:
+        cw = Crosswalk.from_csv(fetch_text(CROSSWALK_URL))
+    except Exception:
+        return {}
+    espn: dict[tuple[int, int], dict[str, dict[str, float]]] = {}
+    opp: dict[int, dict[str, list[tuple[int, float]]]] = {}
+    cov = coverage if coverage is not None else {}
+
+    def ratios(season: int, week: int, pid: str) -> tuple[float | None, float | None]:
+        if (season, week) not in espn:
+            espn[(season, week)] = ps.espn_week(season, week, cw.sleeper_for_espn)
+            cov["espn_weeks"] = cov.get("espn_weeks", 0) + (1 if espn[(season, week)] else 0)
+            cov["weeks"] = cov.get("weeks", 0) + 1
+        if season not in opp:
+            opp[season] = ps.opportunity_table(_nflverse_csv(ps.OPPORTUNITY_URL.format(season=season)), cw.sleeper_for_gsis)
+            cov["opportunity_seasons"] = cov.get("opportunity_seasons", 0) + (1 if opp[season] else 0)
+        base = ps.ppr((week_lines(season, week).get(pid) or {}).get("stats"))
+        e = espn[(season, week)].get(pid)
+        r_espn = ps.ratio(ps.ppr(e), base) if e else None
+        r_opp = ps.ratio(ps.opportunity_before(opp[season], pid, week), base)
+        cov["players"] = cov.get("players", 0) + 1
+        cov["espn_players"] = cov.get("espn_players", 0) + (r_espn is not None)
+        cov["opp_players"] = cov.get("opp_players", 0) + (r_opp is not None)
+        return r_espn, r_opp
+
+    def make(w_espn: float, w_opp: float) -> Callable[[int, int, str, float], float | None]:
+        def fn(season: int, week: int, pid: str, live: float) -> float | None:
+            r_espn, r_opp = ratios(season, week, pid)
+            return ps.blend(live, [(r_espn, w_espn), (r_opp, w_opp)])
+        return fn
+
+    return {"espn_only": make(1.0, 0.0), "blend_espn_30": make(0.3, 0.0), "blend_espn_50": make(0.5, 0.0),
+            "opp_only": make(0.0, 1.0), "blend_opp_15": make(0.0, 0.15), "blend_opp_30": make(0.0, 0.3),
+            "consensus_3": make(1 / 3, 1 / 3), "blend_espn_30_opp_15": make(0.3, 0.15)}
+
+
+def run_league(client: Any, league_id: str, sleeper_league_id: str, variants: bool = True, blends: bool = False) -> dict[str, Any]:
+    """variants=False skips the experimental signals (the weekly scorecard only needs the engine and the owners);
+    blends=True grades only the projection-source blends (check projection_blend)."""
     from api.projections import score
     from league_ai.nfl_data import defense_vs_position_from_stats, season_games, season_stat_rows, team_code, total_multiplier, week_matchups
     from pipeline.league_history.run import league_chain
@@ -387,22 +433,30 @@ def run_league(client: Any, league_id: str, sleeper_league_id: str, variants: bo
         return total_multiplier(pos, game, dvp.get((game["opponent"], pos)) if game else None, weights)
 
     games_for = lambda season, week: dvp_cache.get((season, week), (None, {}))[1] or week_matchups(season_games(client, season), week)
-    extra = {**signal_variants(client, week_lines, games_for), **missing_variants(client, week_lines)} if variants else {}
+    coverage: dict[str, int] = {}
+    if blends:
+        extra = blend_variants(week_lines, coverage)
+    else:
+        extra = {**signal_variants(client, week_lines, games_for), **missing_variants(client, week_lines)} if variants else {}
     out = grade(rows, projections, lambda s, w, pid: tilt(s, w, pid, {}), lambda s, w, pid: tilt(s, w, pid), extra)
     out["lineups"] = len(rows)
+    out["coverage"] = coverage
     out["seasons"] = sorted({int(r["season"]) for r in rows})
     return out
 
 
 def main() -> None:
+    import sys
+
     from supabase import create_client
 
+    blends = "--blends" in sys.argv
     client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
     for n, lg in enumerate(client.table("leagues").select("id, sleeper_league_id").eq("is_test", False).execute().data or [], start=1):
         if not lg.get("sleeper_league_id"):
             continue
-        res = run_league(client, lg["id"], str(lg["sleeper_league_id"]))
-        print(f"league {n}: {res['lineups']} lineups, seasons {res['seasons']}")
+        res = run_league(client, lg["id"], str(lg["sleeper_league_id"]), blends=blends)
+        print(f"league {n}: {res['lineups']} lineups, seasons {res['seasons']}, coverage {res.get('coverage')}")
         buckets = ["all", "close", "clear", "weeks_1_5", "weeks_6_on"]
         for pos in SKILL:
             buckets += [f"pos_{pos}", f"{pos}_close", f"{pos}_clear", f"{pos}_weeks_1_5", f"{pos}_weeks_6_on", f"{pos}_tier_high", f"{pos}_tier_mid", f"{pos}_tier_low"]
