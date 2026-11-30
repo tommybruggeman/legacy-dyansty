@@ -78,7 +78,7 @@ def _fetch(url: str, as_json: bool = True) -> Any:
 
     resp = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
-    data = resp.json() if as_json else resp.text
+    data = resp.json() if as_json else resp.content.decode("utf-8", "replace")
     with _lock:
         _cache[url] = (now + CACHE_SECONDS, data)
         if len(_cache) > 400:
@@ -121,6 +121,8 @@ def injury_lines(text: Any, focus: Iterable[str] = (), limit: int = 6) -> list[s
     out: list[str] = []
     for s in _SENTENCE.split(_clean(text)):
         if not INJURY_WORDS.search(s) or (focus and not any(f in s.lower() for f in focus)):
+            continue
+        if re.search(r"[{};=]|\\n|googletag|function\(", s):  # page code or embedded JSON, not prose
             continue
         if len(s) > 320:
             s = s[:317].rstrip() + "..."
@@ -169,10 +171,11 @@ def _short_names(summary: dict[str, Any]) -> dict[str, str]:
         for group in side.get("statistics") or []:
             for a in group.get("athletes") or []:
                 ath = a.get("athlete") or {}
-                full = ath.get("displayName")
-                short = str(ath.get("shortName") or "").replace(" ", "")
-                if full and short:
-                    out[f"{abbr}-{short}".lower()] = full
+                full = str(ath.get("displayName") or "")
+                parts = full.replace(" Jr.", "").replace(" Sr.", "").replace(" III", "").replace(" II", "").split()
+                for short in {str(ath.get("shortName") or "").replace(" ", ""), f"{parts[0][0]}.{' '.join(parts[1:])}" if len(parts) > 1 else ""}:
+                    if full and short:
+                        out[f"{abbr}-{short}".lower()] = full
     return out
 
 
@@ -279,8 +282,8 @@ def team_site(team: str, since: datetime, focus: Iterable[str] = (), pages: int 
 
     def read(row):
         try:
-            page = _fetch(row["url"], as_json=False)
-            paragraphs = " ".join(_clean(p) for p in re.findall(r"<p[^>]*>(.*?)</p>", page or "", re.S))
+            page = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", _fetch(row["url"], as_json=False) or "", flags=re.S | re.I)
+            paragraphs = " ".join(_clean(p) for p in re.findall(r"<p[^>]*>(.*?)</p>", page, re.S))
             lines = injury_lines(paragraphs, focus, limit=8)
             if lines:
                 row["lines"] = lines
@@ -306,11 +309,14 @@ def google_news(team: str, since: datetime, focus: Iterable[str] = (), limit: in
         when = _when(r["date"])
         if not when or when < since:
             continue
+        source = r["source"] or ""
+        if not source or ("." in source and not any(source.lower().endswith(d) for _, _, d in TEAMS.values())):
+            continue  # a bare domain name as the outlet is usually a content farm re-posting someone else's story
         title = re.sub(r"\s+-\s+[^-]+$", "", r["title"])
-        out.append(item(r["source"] or "news", "headline", title, when))
-        if len(out) >= limit:
-            break
-    return out
+        if any(title.lower() == o["title"].lower() for o in out):
+            continue
+        out.append(item(source, "headline", title, when))
+    return sorted(out, key=lambda o: o.get("published") or "", reverse=True)[:limit]
 
 
 SOURCES: dict[str, Callable[..., Any]] = {"espn_team": espn_team, "team_site": team_site, "google_news": google_news}
@@ -342,6 +348,8 @@ def team_news(team: str, days: int = 3, player: str | None = None, now: datetime
             hurt = [h for h in hurt if focus[0].lower() in str(h.get("player")).lower()] or hurt
         out["in_game_injuries"] = hurt or "none flagged in the play-by-play"
     stories = ([game["recap"]] if game.get("recap") else []) + (results.get("espn_team") or []) + (results.get("team_site") or [])
+    seen: set[str] = set()
+    stories = [s for s in stories if not (s.get("title", "").lower() in seen or seen.add(s.get("title", "").lower()))]
     if focus:
         named = [s for s in stories if focus[0].lower() in " ".join([s.get("title", ""), *(s.get("lines") or [])]).lower()]
         stories = named + [s for s in stories if s not in named]

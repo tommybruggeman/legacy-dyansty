@@ -85,6 +85,17 @@ class GameInjuryTests(unittest.TestCase):
         self.assertEqual(espn["lines"], ["Samuel will have an MRI on his ankle Monday, Shanahan said."])
         self.assertEqual(out["unavailable"], ["google_news"])
 
+    def test_google_news_drops_content_farms(self):
+        rss = ("<rss>"
+               "<item><title>Deebo Samuel leaves with shoulder injury - USA Today</title><pubDate>Mon, 30 Nov 2026 01:04:00 GMT</pubDate><source url='x'>USA Today</source></item>"
+               "<item><title>Deebo Samuel Exits Game - cwibc.co.id</title><pubDate>Mon, 30 Nov 2026 00:44:00 GMT</pubDate><source url='x'>cwibc.co.id</source></item>"
+               "<item><title>Inactives Week 12 - 49ers.com</title><pubDate>Sun, 29 Nov 2026 19:54:00 GMT</pubDate><source url='x'>49ers.com</source></item>"
+               "</rss>")
+        with mock.patch.object(nf, "_fetch", return_value=rss):
+            got = nf.google_news("SF", datetime(2026, 11, 28, tzinfo=timezone.utc), ["Samuel"])
+        self.assertEqual([(g["source"], g["title"]) for g in got],
+                         [("USA Today", "Deebo Samuel leaves with shoulder injury"), ("49ers.com", "Inactives Week 12")])
+
 
 if __name__ == "__main__":
     unittest.main()
