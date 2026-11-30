@@ -13,7 +13,7 @@ import { colors } from '../../lib/theme';
 export function StandingsView() {
   const { data, error, loading, reload } = useApi<Standings>('/standings');
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="standings" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

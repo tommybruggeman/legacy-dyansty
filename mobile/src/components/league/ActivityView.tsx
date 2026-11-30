@@ -45,7 +45,7 @@ export function ActivityView({ focus: focusId, from }: { focus?: string; from?: 
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
   const [shown, setShown] = useState(PAGE);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="activity" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

@@ -250,7 +250,7 @@ function PlayersList({ query }: { query?: string }) {
     return { rows: [...out].sort(SORTERS[filters.sort]), countFor, salaries };
   }, [data, needle, status, filters, saved]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="marketplace" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

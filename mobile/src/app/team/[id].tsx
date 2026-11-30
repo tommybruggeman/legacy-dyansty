@@ -17,7 +17,7 @@ export default function Team() {
   const { data, error, loading, reload, refresh } = useApi<TeamPage>(`/teams/${id}`, every);
   useEffect(() => setEvery(refreshEvery(data)), [data]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="team" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

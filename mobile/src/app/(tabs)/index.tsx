@@ -63,7 +63,7 @@ export default function Home() {
     seen.current = true;
   }, [refresh]));
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="your week" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

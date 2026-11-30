@@ -81,7 +81,7 @@ export default function Search() {
           <Text style={ui.link}>Cancel</Text>
         </Pressable>
       </View>
-      {loading && !data ? <Loading /> : error && !data ? <ErrorState message={error} onRetry={reload} /> : (
+      {loading && !data ? <Loading label="players" /> : error && !data ? <ErrorState message={error} onRetry={reload} /> : (
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
           {!needle ? (
             recent.length ? (

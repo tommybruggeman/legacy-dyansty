@@ -23,7 +23,7 @@ const PLANS = ['Auto', 'Contend', 'Rebuild'] as const;
 export default function Settings() {
   const { data, error, loading, reload, refresh } = useApi<MySettings>('/me/settings');
   const [feedback, setFeedback] = useState(false);
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="settings" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
   return (

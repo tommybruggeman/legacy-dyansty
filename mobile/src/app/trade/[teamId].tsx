@@ -54,7 +54,7 @@ export default function TradePage() {
     return { give: take(data.me, mine), get: take(data.them, theirs) };
   }, [data, mine, theirs]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="trade builder" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
   if (data.window && !data.window.open) return <Closed window={data.window} from={from} />;

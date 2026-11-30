@@ -25,7 +25,7 @@ export default function CommishAdd() {
     return (fa.data?.players ?? []).filter((p) => p.name.toLowerCase().includes(q)).slice(0, 12);
   }, [fa.data, query]);
 
-  if ((fa.loading && !fa.data) || (teams.loading && !teams.data)) return <Loading />;
+  if ((fa.loading && !fa.data) || (teams.loading && !teams.data)) return <Loading label="free agents" />;
   if (fa.error && !fa.data) return <ErrorState message={fa.error} onRetry={fa.reload} />;
 
   const add = async () => {

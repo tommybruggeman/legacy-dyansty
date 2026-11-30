@@ -25,7 +25,7 @@ export default function CommishRulesPage() {
     setScoring(data.scoring);
   }, [data, values]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="rules" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data || !values || !scoring) return null;
 

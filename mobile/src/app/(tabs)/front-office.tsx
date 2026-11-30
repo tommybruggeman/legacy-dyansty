@@ -277,7 +277,7 @@ export default function FrontOfficeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, at]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="Front Office" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

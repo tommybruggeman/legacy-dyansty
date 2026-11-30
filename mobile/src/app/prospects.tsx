@@ -22,7 +22,7 @@ export default function Prospects() {
   const tops = useRef<Record<string, number>>({});
   const listTop = useRef(0);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="prospects" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   const ed = data?.edition;
   if (!ed) {
