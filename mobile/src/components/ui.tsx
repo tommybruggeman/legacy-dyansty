@@ -1,6 +1,6 @@
 import { router, useNavigation } from 'expo-router';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ActivityIndicator, Animated, Dimensions, Easing, PanResponder, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Dimensions, Easing, PanResponder, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { Pressable } from './Pressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -112,6 +112,18 @@ export function SwipeTabs<T extends string>({ options, value, onChange, render }
     setLive(false);
   }, [index, page, shift]);
 
+  // Never leave the strip parked off screen (a blank tab): when the app comes back to the front, snap the
+  // current tab into place, in case a swipe's glide was cut short while the app was in the background.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      shift.stopAnimation();
+      shift.setValue(-latest.current.options.indexOf(latest.current.value) * page);
+      setLive(false);
+    });
+    return () => sub.remove();
+  }, [shift, page]);
+
   const responder = useMemo(() => {
     const at = () => -latest.current.options.indexOf(latest.current.value) * page;
     const settle = () =>
@@ -137,6 +149,7 @@ export function SwipeTabs<T extends string>({ options, value, onChange, render }
         if (!dir || !next) return settle();
         Animated.timing(shift, { toValue: -(i + dir) * page, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
           if (finished) change(next);
+          else settle(); // cut short: glide back to the current tab instead of stopping between two
         });
       },
       onPanResponderTerminate: settle,
