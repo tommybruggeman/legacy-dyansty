@@ -104,11 +104,13 @@ def build_games(rows: list[dict], names: dict) -> list[dict]:
     return games
 
 
-# How far a team that's still playing could realistically climb or fall, for the rank lock.
-# Ceiling: twice what its starters still have projected, plus LOCK_PER_PLAYER for each starter
-# not done (a quiet projection can still turn into a long touchdown). Floor: a turnover or two.
-LOCK_REMAINING_MULT = 2.0
-LOCK_PER_PLAYER = 6.0
+# How far a team that's still playing could climb or fall, for the rank lock and Shotgun watch's
+# "locked". Wide on purpose (Tommy, 2026-11-29: only say locked when it's close to impossible):
+# ceiling = three times what its starters still have projected, plus LOCK_PER_PLAYER for each
+# starter not done (a quiet projection can still turn into a couple of long touchdowns).
+# Floor: a turnover or two.
+LOCK_REMAINING_MULT = 3.0
+LOCK_PER_PLAYER = 15.0
 LOCK_FLOOR_PER_PLAYER = 2.0
 
 

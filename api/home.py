@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
+from services.matchups_view import LOCK_PER_PLAYER, LOCK_REMAINING_MULT
 from services.matchups_view import _team_points as team_points
 from services.standings_rules import TOP_FIVE_POINTS, WIN_POINTS
 
@@ -433,7 +434,6 @@ LATE_SLATE_HOUR = 16          # Sunday kickoffs from 4 PM Eastern on are the lat
 LATE_SLATE_END_HOUR = 19      # ...and before 7 PM (later is the night game)
 SHOTGUN_AFTER = timedelta(hours=1, minutes=45)  # about halftime of the late games
 SHOTGUN_WINDOWS = {"late": 10.0, "night": 7.0, "monday": 5.0}
-CEILING = 2.5                 # a big game: 2.5x what's left of a projection
 RISER_MIN_PROJ, RISER_MIN_GAMES, RISERS_SHOWN = 8.0, 2, 20
 TOP_PER_POS = 5   # Highest projected: the card shows 5 per position chip
 OUT_TAGS = {"out", "ir", "doubtful", "pup", "sus", "na", "nfi"}
@@ -530,8 +530,9 @@ def scoreboard(games: list[dict[str, Any]], live: dict[int, dict[str, Any]], my_
 
 
 def _reach(t: dict[str, Any]) -> float:
-    """The most a team can still finish with: its score plus CEILING times what's left (its score once frozen)."""
-    return t["score"] + CEILING * t["rest"]
+    """The most a team can still finish with (its score once frozen): the same wide ceiling as the
+    Matchups rank lock, three times what's left plus 15 for each starter still to play or playing."""
+    return t["score"] + LOCK_REMAINING_MULT * t["rest"] + LOCK_PER_PLAYER * t.get("left", 0)
 
 
 def still_alive(live: dict[int, dict[str, Any]]) -> set[int]:
