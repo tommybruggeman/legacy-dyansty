@@ -21,6 +21,14 @@ appId: com.tommybruggeman.legacydynasty
       - extendedWaitUntil:
           visible: "My Team(, tab.*)?"
           timeout: 120000
+# iOS asks "Save Password?" a few seconds after sign-in: dismiss it before any capture.
+- extendedWaitUntil:
+    visible: "Not Now"
+    timeout: 8000
+    optional: true
+- tapOn:
+    text: "Not Now"
+    optional: true
 - waitForAnimationToEnd:
     timeout: 15000
 - takeScreenshot: raw-home
@@ -33,6 +41,9 @@ appId: com.tommybruggeman.legacydynasty
     timeout: 15000
 - takeScreenshot: raw-league
 - tapOn: "Front Office(, tab.*)?"
+- tapOn:
+    text: "Not Now"
+    optional: true
 - waitForAnimationToEnd:
     timeout: 15000
 - extendedWaitUntil:
@@ -61,5 +72,8 @@ appId: com.tommybruggeman.legacydynasty
           duration: 900
 - waitForAnimationToEnd:
     timeout: 15000
+- tapOn:
+    text: "Not Now"
+    optional: true
 - takeScreenshot: raw-gm
 - tapOn: "Home(, tab.*)?"
