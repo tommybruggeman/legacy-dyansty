@@ -147,6 +147,8 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
   const lead = !bench && scored && vsScored && vs ? (p.points > vs.points ? 'win' : p.points < vs.points ? 'lose' : null) : null;
   const line = p.short_line ?? p.line ?? [];
   const align = right ? styles.textRight : null;
+  // Injury tag (Q, D, OUT, IR...) stays on before, during and after his game (Tommy, 2026-11-29), same labels as the team pages.
+  const hurt = p.injury ? INJURY_SHORT[p.injury.toLowerCase()] ?? p.injury.toUpperCase() : null;
   return (
     <View style={[styles.half, right && styles.halfRight, bench && styles.halfBench, lift, !first && styles.divider, right ? { borderRightWidth: 4, borderRightColor: edge ?? 'transparent' } : { borderLeftWidth: 4, borderLeftColor: edge ?? 'transparent' }]}>
       {tint ? <LinearGradient colors={tint as [string, string]} start={{ x: right ? 1 : 0, y: 0 }} end={{ x: right ? 0.2 : 0.8, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
@@ -154,6 +156,7 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
         <Pressable onPress={() => router.push(`/player/${p.player_id}`)} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
           <Text style={styles.name} numberOfLines={1}>{shortName(p.name)}</Text>
           {held ? <View style={[styles.heldTag, held === 'ir' && styles.heldTagIr]}><Text style={[styles.heldTagText, held === 'ir' && styles.irText]}>{held === 'ir' ? 'IR' : 'T'}</Text></View> : null}
+          {hurt && !(held === 'ir' && hurt === 'IR') ? <View style={[styles.heldTag, styles.heldTagIr]}><Text style={[styles.heldTagText, styles.irText]}>{hurt}</Text></View> : null}
           {bench && p.pos ? <Text style={styles.benchPos}>{p.pos}</Text> : null}
           {p.team ? <Text style={styles.team}>{p.team}</Text> : null}
         </Pressable>
@@ -173,6 +176,8 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
     </View>
   );
 }
+
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS' };
 
 // ESPN style: "@MIN 13-6 10:19 4th" live, "@BAL 33-10 Final" after, "@BAL Sun 11:00 AM" before, or BYE.
 // "@" is an away game; a home game is just the opponent.
