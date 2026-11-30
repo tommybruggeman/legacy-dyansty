@@ -143,7 +143,7 @@ function SplitOdds({ odds }: { odds: [number, number] }) {
 }
 
 // The top-5 track (Tommy picked A2, 2026-11-29): the bar is my race to the top-5 standings point. Solid gold = scored,
-// faint gold = what my unfinished starters still project, white tick = the projected top-5 line; the line's number sits
+// faint gold = what my unfinished starters still project, white tick = the projected top-5 line; "Line N" sits
 // under the tick and my % chance to finish top 5 is centered below (Tommy picked option 1, 2026-11-29). Shown from my first kickoff until the week is final.
 type Top5 = NonNullable<HomeData['top5_line']>;
 function Top5Track({ t, score, projected }: { t: Top5; score: number; projected?: number }) {
@@ -158,7 +158,7 @@ function Top5Track({ t, score, projected }: { t: Top5; score: number; projected?
         <View style={[styles.trackTick, { left: pct(t.line) }]} />
       </View>
       <View style={styles.trackNums}>
-        <Text style={[styles.trackLine, { left: pct(t.line) }]}>{t.line.toFixed(1)}</Text>
+        <Text style={[styles.trackLine, { right: `${Math.max(0, 100 - (t.line / max) * 100 - 4)}%` }]}>{`Line ${t.line.toFixed(1)}`}</Text>
       </View>
       {t.chance != null ? <Text style={styles.trackChance}>Top-5 chance <Text style={ui.gold}>{`${t.chance}%`}</Text></Text> : null}
     </View>
@@ -992,7 +992,7 @@ const styles = StyleSheet.create({
   trackNow: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 5, backgroundColor: colors.gold },
   trackTick: { position: 'absolute', top: -5, width: 3, height: 20, marginLeft: -1.5, borderRadius: 2, backgroundColor: colors.text },
   trackNums: { height: 16, marginTop: 6 },
-  trackLine: { position: 'absolute', top: 0, width: 44, marginLeft: -22, textAlign: 'center', color: colors.text, fontSize: 12, fontWeight: '700' },
+  trackLine: { position: 'absolute', top: 0, textAlign: 'right', color: colors.text, fontSize: 12, fontWeight: '700' },
   trackChance: { color: colors.text, fontSize: 14, fontWeight: '800', textAlign: 'center', marginTop: 4 },
   badges: { flexDirection: 'row', gap: 8, marginTop: 12 },
   byeTag: { marginTop: 8, fontSize: 9.5, fontWeight: '800', letterSpacing: 1, color: colors.gold, borderWidth: 1, borderColor: 'rgba(200,155,74,0.5)', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, overflow: 'hidden' },
