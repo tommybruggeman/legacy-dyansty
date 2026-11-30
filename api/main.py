@@ -935,6 +935,15 @@ def _team_page(client: Client, ctx: dict[str, Any], team_id: str, week: int | No
         detail["roster"] = teams.week_lineup(detail["roster"], this_week["starter_ids"], this_week.get("bench_ids", []),
                                              ctx["slots"], teams.player_info(client, past_ids), teams.player_ppg(ctx["sleeper_id"], weeks))
         detail["lineup"] = None
+    elif this_week and not detail.get("lineup") and this_week.get("starter_ids"):
+        # Lineups still set in Sleeper: show who is actually being scored this week (the matchup's starters).
+        # Sleeper's roster list can lag behind a swap, which put the wrong player in the lineup here.
+        ids = this_week["starter_ids"]
+        r = detail["roster"]
+        held = {p["player_id"] for p in r["starters"] + r["bench"] + r["taxi"] + r["ir"]}
+        shown = [p.get("player_id") or "" for p in detail["roster"]["starters"]]
+        if ids != shown and all(p in held for p in ids if p and p != "0"):
+            detail["roster"] = teams.scored_lineup(detail["roster"], ids, ctx["slots"])
     try:
         weeks = _team_weeks(client, ctx, summary["roster_id"])
     except Exception as exc:
