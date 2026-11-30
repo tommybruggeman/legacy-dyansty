@@ -28,7 +28,7 @@ import requests
 
 from league_ai.config import api_key, load_config
 from league_ai.learning import (
-    consolidate_request, diagnose_request, diagnostic_facts, grade, grade_weeks, is_due, league_points, parse_diagnosis, parse_playbook, play_checks, scorecard,
+    consolidate_request, diagnose_request, replacement_levels, replacement_ranks, diagnostic_facts, grade, grade_weeks, is_due, league_points, parse_diagnosis, parse_playbook, play_checks, scorecard,
 )
 from league_ai.settings_store import fetch_sleeper_scoring, load_settings
 from league_ai.usage import record as record_usage, response_usage, usage_row
@@ -93,6 +93,47 @@ def played_in(week_stats: Mapping[str, Any], sleeper_id: str) -> bool | None:
         return None
     st = week_stats.get(str(sleeper_id)) or {}
     return bool(st.get("gp") or st.get("off_snp"))
+
+
+class Replacement:
+    """replacement(position, week) for one league and season: the week's last-starter score at that position
+    (league_ai.learning.replacement_levels), for grading trades on lineup points added. None when it can't be worked out."""
+    _positions: dict[str, str] | None = None
+
+    def __init__(self, client: Any, league_id: str, season: int, stats: "WeeklyStats", scoring: Mapping[str, Any]):
+        self.client, self.season, self.stats, self.scoring = client, season, stats, scoring
+        self._levels: dict[int, dict[str, float]] = {}
+        try:
+            teams = len(client.table("league_teams").select("id").eq("league_id", league_id).execute().data or [])
+            self.ranks = replacement_ranks(load_settings(client, league_id).roster_positions, teams) if teams else {}
+        except Exception:
+            self.ranks = {}
+
+    @classmethod
+    def positions(cls, client: Any) -> dict[str, str]:
+        if cls._positions is None:
+            out: dict[str, str] = {}
+            start = 0
+            while True:
+                rows = (client.table("nfl_players").select("sleeper_id, position").in_("position", ["QB", "RB", "WR", "TE"])
+                        .range(start, start + 999).execute().data or [])
+                out.update({str(r["sleeper_id"]): str(r["position"]) for r in rows if r.get("sleeper_id")})
+                if len(rows) < 1000:
+                    break
+                start += 1000
+            cls._positions = out
+        return cls._positions
+
+    def __call__(self, position: str, week: int) -> float | None:
+        if not self.ranks:
+            return None
+        if week not in self._levels:
+            try:
+                pts = {sid: league_points(st, self.scoring) for sid, st in (self.stats.week(self.season, week) or {}).items()}
+                self._levels[week] = replacement_levels(pts, self.positions(self.client), self.ranks)
+            except Exception:
+                self._levels[week] = {}
+        return self._levels[week].get(position)
 
 
 def league_scoring(client: Any, league_id: str) -> dict[str, Any]:
@@ -210,6 +251,7 @@ def run(client: Any, runner: Runner, *, season: int | None = None, web_search: b
     seasons = sorted({int(r["season"]) for r in open_rows} | ({season} if season else set()))
     done_by_season = {s: completed_week(client, s) for s in seasons}
     scoring_cache: dict[str, dict[str, Any]] = {}
+    replacements: dict[tuple[str, int], Replacement] = {}
     summary: dict[str, Any] = {"open": len(open_rows), "graded": 0, "ungradeable": 0, "waiting": 0, "leagues": [], "cost_usd": 0.0}
 
     # 1. score every due call in league scoring (no model needed)
@@ -226,7 +268,12 @@ def run(client: Any, runner: Runner, *, season: int | None = None, web_search: b
         if any(not stats.week(s, w) for w in grade_weeks(pred)):
             summary["waiting"] += 1
             continue  # Sleeper hasn't published that week's stats yet; try again tomorrow
-        graded = grade(pred, lambda sid, w: league_points(stats.week(s, w).get(str(sid)), scoring)) if scoring else None
+        repl = None
+        if pred.get("kind") == "trade" and scoring:
+            if (lid, s) not in replacements:
+                replacements[(lid, s)] = Replacement(client, lid, s, stats, scoring)
+            repl = replacements[(lid, s)] if replacements[(lid, s)].ranks else None
+        graded = grade(pred, lambda sid, w: league_points(stats.week(s, w).get(str(sid)), scoring), repl) if scoring else None
         if graded is not None:
             checks = play_checks(pred, lambda sid, w: played_in(stats.week(s, w), sid))
             if checks:

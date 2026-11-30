@@ -417,17 +417,66 @@ def is_due(pred: Mapping[str, Any], completed_week: int) -> bool:
     return grade_weeks(pred)[-1] <= completed_week
 
 
-def grade(pred: Mapping[str, Any], points: Callable[[str, int], float]) -> dict[str, Any] | None:
-    """Score a call. points(sleeper_id, week) -> league points (0 when the player didn't play)."""
+# Trades are graded on starting-lineup points added (Tommy, 2026-11-29). Raw totals made a 2-for-1 look like a win for
+# the side with two players, though only one of them fits in a lineup. Each player now counts only for his points above
+# a replacement starter at his position that week: the score of the last starter the league's teams field there.
+FLEX_SHARE = {"FLEX": {"RB": 0.45, "WR": 0.45, "TE": 0.10}, "SUPER_FLEX": {"QB": 0.9, "RB": 0.03, "WR": 0.06, "TE": 0.01},
+              "REC_FLEX": {"WR": 0.8, "TE": 0.2}, "WRRB_FLEX": {"RB": 0.5, "WR": 0.5}}
+LINEUP_POSITIONS = ("QB", "RB", "WR", "TE")
+
+
+def replacement_ranks(roster_positions: list[str] | None, teams: int) -> dict[str, int]:
+    """Position -> how many players the whole league starts there in a week (flex slots split by usual usage)."""
+    slots: dict[str, float] = defaultdict(float)
+    for s in roster_positions or []:
+        s = str(s)
+        if s in LINEUP_POSITIONS:
+            slots[s] += 1
+        for pos, share in FLEX_SHARE.get(s, {}).items():
+            slots[pos] += share
+    return {pos: max(1, round(n * max(teams, 1))) for pos, n in slots.items() if n}
+
+
+def replacement_levels(week_points: Mapping[str, float], positions: Mapping[str, str], ranks: Mapping[str, int]) -> dict[str, float]:
+    """Position -> the week's score of the last starter (the ranks[pos]-th best at that position)."""
+    by_pos: dict[str, list[float]] = defaultdict(list)
+    for sid, pts in week_points.items():
+        pos = positions.get(str(sid))
+        if pos in ranks:
+            by_pos[pos].append(float(pts))
+    out = {}
+    for pos, rows in by_pos.items():
+        rows.sort(reverse=True)
+        out[pos] = rows[min(ranks[pos], len(rows)) - 1] if rows else 0.0
+    return out
+
+
+def grade(pred: Mapping[str, Any], points: Callable[[str, int], float],
+          replacement: Callable[[str, int], float | None] | None = None) -> dict[str, Any] | None:
+    """Score a call. points(sleeper_id, week) -> league points (0 when the player didn't play).
+    replacement(position, week) -> a replacement starter's points there that week: when given, a trade is graded on
+    lineup points added (each player's points above it, never below 0) instead of raw totals."""
     picks, overs = pred.get("pick") or [], pred.get("over") or []
     if any(not p.get("sleeper_id") for p in picks + overs) or not picks or not overs:
         return None
     weeks = grade_weeks(pred)
     per_player = {p["sleeper_id"]: {"name": p.get("name"), "weeks": {w: points(p["sleeper_id"], w) for w in weeks}} for p in picks + overs}
     totals = {sid: sum(v["weeks"].values()) for sid, v in per_player.items()}
+    extra: dict[str, Any] = {}
     if pred.get("kind") == "trade":
         pick_pts = round(sum(totals[p["sleeper_id"]] for p in picks), 2)
         over_pts = round(sum(totals[p["sleeper_id"]] for p in overs), 2)
+        if replacement is not None:
+            def added(p: Mapping[str, Any]) -> float:
+                pos = str(p.get("position") or "")
+                total = 0.0
+                for w, pts in per_player[p["sleeper_id"]]["weeks"].items():
+                    base = replacement(pos, w) if pos in LINEUP_POSITIONS else None
+                    total += max(0.0, pts - base) if base is not None else pts
+                return total
+            extra = {"raw_pick_points": pick_pts, "raw_over_points": over_pts, "graded_on": "lineup points added"}
+            pick_pts = round(sum(added(p) for p in picks), 2)
+            over_pts = round(sum(added(p) for p in overs), 2)
     else:
         # a start/sit or pickup call is right only if no player passed on beat the weakest player chosen:
         # "start Penix over Corum, Thomas and Lemon" is wrong when Corum outscores Penix, whatever the others did
@@ -436,7 +485,7 @@ def grade(pred: Mapping[str, Any], points: Callable[[str, int], float]) -> dict[
     favored = pick_pts >= over_pts
     correct = favored if pred.get("kind") != "trade" or pred.get("verdict") == "accept" else not favored
     return {"pick_points": pick_pts, "over_points": over_pts, "correct": correct, "margin": round(pick_pts - over_pts, 2),
-            "result": {"weeks": weeks, "players": per_player}}
+            "result": {"weeks": weeks, "players": per_player, **extra}}
 
 
 def scorecard(graded: list[Mapping[str, Any]]) -> dict[str, Any]:
