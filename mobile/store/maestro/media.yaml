@@ -44,7 +44,7 @@ appId: com.tommybruggeman.legacydynasty
       visible: ".*[Aa]sk your assistant GM.*"
     commands:
       - tapOn: ".*[Aa]sk your assistant GM.*"
-      - inputText: "Who should I start at flex this week?"
+      - inputText: "What are my playoff odds, and what should I do about them?"
       - tapOn:
           text: "↑"
           optional: true

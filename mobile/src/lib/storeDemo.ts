@@ -35,7 +35,8 @@ function abbr(name: string): string {
 
 function isTeamLike(obj: Record<string, unknown>): boolean {
   if (PLAYER_HINTS.some((k) => k in obj)) return false;
-  return 'roster_id' in obj || 'team_id' in obj || 'avatar' in obj || 'is_me' in obj || 'is_mine' in obj;
+  return 'roster_id' in obj || 'team_id' in obj || 'avatar' in obj || 'is_me' in obj || 'is_mine' in obj
+    || 'score' in obj || 'projected' in obj || 'record' in obj || 'seed' in obj;
 }
 
 // Pass 1: learn every real owner and team name in the response.
@@ -47,7 +48,7 @@ function learn(value: unknown): void {
     if (typeof v === 'string' && v.trim()) {
       if (OWNER_KEYS.has(k)) fake(owners, OWNERS, v);
       else if (TEAM_KEYS.has(k)) fake(teams, TEAMS, v);
-      else if (k === 'name' && isTeamLike(obj)) fake(owners, OWNERS, v);
+      else if (k === 'name' && isTeamLike(obj) && !teams.has(v.trim())) fake(owners, OWNERS, v);
     } else if (v && typeof v === 'object') learn(v);
   }
 }
@@ -76,7 +77,7 @@ function swap(value: unknown, key?: string, parent?: Record<string, unknown>): u
     if (key && OWNER_KEYS.has(key)) return owners.get(value.trim()) ?? value;
     if (key && TEAM_KEYS.has(key)) return teams.get(value.trim()) ?? value;
     if (key === 'team_abbr' && parent && typeof parent.team_name === 'string') return abbr(teams.get(parent.team_name.trim()) ?? parent.team_name);
-    if (key === 'name' && parent && isTeamLike(parent)) return owners.get(value.trim()) ?? value;
+    if (key === 'name' && parent && isTeamLike(parent)) return owners.get(value.trim()) ?? teams.get(value.trim()) ?? value;
     return scrubText(value);
   }
   if (!value || typeof value !== 'object') return value;
