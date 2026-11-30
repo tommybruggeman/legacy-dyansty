@@ -159,19 +159,19 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
           <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{shortName(p.name)}</Text>
           {p.team ? <TeamChip team={p.team} /> : null}
         </Pressable>
-        <GameText p={p} right={right} />
-        {/* Line 3: injury / IR / taxi tags, then the stat line (Tommy, 2026-11-30: keeps the name and game lines whole) */}
+        {/* Line 2 starts with the injury / IR / taxi tags, then the game (Tommy, 2026-11-30: leaves the name line to name + team so long names fit) */}
         <View style={[styles.statRow, right && styles.statRowRight]}>
           {held ? <View style={[styles.heldTag, held === 'ir' && styles.heldTagIr]}><Text style={[styles.heldTagText, held === 'ir' && styles.irText]}>{held === 'ir' ? 'IR' : 'T'}</Text></View> : null}
           {hurt && !(held === 'ir' && hurt === 'IR') ? <View style={[styles.heldTag, styles.heldTagIr]}><Text style={[styles.heldTagText, styles.irText]}>{hurt}</Text></View> : null}
-          <Text style={[styles.stats, styles.statsIn, align]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-            {line.length
-              ? line.map((x, i) => (
-                  <Text key={i} style={x.tone === 'good' ? styles.good : x.tone === 'bad' ? styles.bad : undefined}>{i ? ', ' : ''}{x.text}</Text>
-                ))
-              : ' '}
-          </Text>
+          <GameText p={p} right={right} inRow />
         </View>
+        <Text style={[styles.stats, align]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+          {line.length
+            ? line.map((x, i) => (
+                <Text key={i} style={x.tone === 'good' ? styles.good : x.tone === 'bad' ? styles.bad : undefined}>{i ? ', ' : ''}{x.text}</Text>
+              ))
+            : ' '}
+        </Text>
       </View>
       <Pressable onPress={() => onScore(p)} hitSlop={8} style={[styles.pts, right && styles.ptsRight, held && styles.heldDim]}>
         <Text style={[styles.points, lead === 'win' && styles.gold, lead === 'lose' && styles.pointsLose, bench && styles.pointsBench]}>{scored || p.points ? p.points.toFixed(1) : '–'}</Text>
@@ -181,13 +181,13 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
   );
 }
 
-const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS' };
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'O', ir: 'IR', pup: 'P', sus: 'S' };
 
 // ESPN style: "@MIN 13-6 10:19 4th" live, "@BAL 33-10 Final" after, "@BAL Sun 11:00 AM" before, or BYE.
 // "@" is an away game; a home game is just the opponent.
-function GameText({ p, right }: { p: BoxPlayer; right?: boolean }) {
+function GameText({ p, right, inRow }: { p: BoxPlayer; right?: boolean; inRow?: boolean }) {
   const g = p.game;
-  const al = right ? styles.textRight : null;
+  const al = [right ? styles.textRight : null, inRow ? styles.statsIn : null];
   if (p.status === 'bye') return <Text style={[styles.game, al]}>BYE</Text>;
   const opp = g ? `${g.home ? '' : '@'}${g.opp}` : '';
   if (g && (p.status === 'playing' || g.state === 'in')) {
@@ -316,16 +316,16 @@ const styles = StyleSheet.create({
   slot: { width: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
   slotText: { color: '#8E8676', fontSize: 10, fontWeight: '800' },
   nameWrap: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  name: { color: colors.text, fontSize: 14, fontWeight: '800', flexShrink: 1 },
-  teamChip: { flexShrink: 0, borderWidth: 1.5, borderRadius: 7, paddingHorizontal: 4, paddingVertical: 0.5 },
-  teamChipText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.3 },
+  name: { color: colors.text, fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  teamChip: { flexShrink: 0, borderWidth: 1, borderRadius: 6, paddingHorizontal: 3, paddingVertical: 0 },
+  teamChipText: { color: '#FFFFFF', fontSize: 7.5, fontWeight: '900', letterSpacing: 0.3 },
   points: { color: colors.text, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
   pointsBench: { color: '#C9C2B2' },
   pointsLose: { color: colors.muted },
   heldDim: { opacity: 0.62 },
-  heldTag: { flexShrink: 0, borderWidth: 1, borderColor: colors.gold, backgroundColor: '#3A3018', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 0.5 },
+  heldTag: { flexShrink: 0, minWidth: 13, alignItems: 'center', borderWidth: 1, borderColor: colors.gold, backgroundColor: '#3A3018', borderRadius: 4, paddingHorizontal: 3, paddingVertical: 0 },
   heldTagIr: { borderColor: '#E05555', backgroundColor: '#3A1A1A' },
-  heldTagText: { color: '#E2BC5B', fontSize: 8.5, fontWeight: '900' },
+  heldTagText: { color: '#E2BC5B', fontSize: 7.5, fontWeight: '900' },
   irText: { color: '#EF7A7A' },
   proj: { color: colors.muted, fontSize: 10.5, marginTop: 1 },
   projLive: { color: colors.text, fontWeight: '700' },
