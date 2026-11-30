@@ -54,6 +54,11 @@ appId: com.tommybruggeman.legacydynasty
           optional: true
       - hideKeyboard:
           optional: true
+      # Scroll back up a little so the page title and the question show above the answer.
+      - swipe:
+          start: 50%, 30%
+          end: 50%, 62%
+          duration: 900
 - waitForAnimationToEnd:
     timeout: 15000
 - takeScreenshot: raw-gm
