@@ -482,6 +482,7 @@ export type BoxPlayer = {
   designation?: 'taxi' | 'ir';
   name: string;
   slot: string;
+  injury?: string | null; // NFL injury tag (Questionable, Out, IR...), this week only
   points: number;
   pos?: string;
   team?: string | null;

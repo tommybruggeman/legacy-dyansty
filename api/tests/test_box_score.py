@@ -177,3 +177,28 @@ def test_red_zone_clears_once_the_drive_scores():
     assert board({"type": {"text": "Pass Interception Return"}})["red_zone"] is False
     assert board({"type": {"text": "Two-point Conversion"}})["red_zone"] is False                # failed try, 0 pts
     assert board({"type": {"text": "Rushing Touchdown"}})["possession"] is True                  # ball stays theirs until the kickoff
+
+
+def test_injury_tags_stay_on_through_live_games_and_drop_on_old_weeks(monkeypatch):
+    rows = [{"matchup_id": 3, "roster_id": 1, "starters": ["10"], "starters_points": [4.0], "points": 4.0, "players": ["10", "40"]},
+            {"matchup_id": 3, "roster_id": 2, "starters": ["30"], "starters_points": [0.0], "points": 0.0, "players": ["30"]}]
+    rosters = [{"roster_id": 1}, {"roster_id": 2}]
+    monkeypatch.setattr(teams.sleeper, "get", lambda path, ttl=60: rosters if path.endswith("/rosters") else rows)
+    monkeypatch.setattr(teams, "player_info", lambda client, ids: {
+        "10": {"full_name": "A", "position": "WR", "team": "KC", "injury_status": "Questionable"},
+        "30": {"full_name": "C", "position": "WR", "team": "KC"},
+        "40": {"full_name": "T. McLaurin", "position": "WR", "team": "WAS", "injury_status": "IR"}})
+    monkeypatch.setattr(projections, "week_projections", lambda *a, **k: {"10": 10.0, "30": 8.0, "40": 0.0})
+    monkeypatch.setattr(projections, "week_ranks", lambda *a, **k: {})
+    monkeypatch.setattr(projections, "week_lines", lambda *a, **k: {})
+    monkeypatch.setattr(projections, "league_scoring", lambda sid: {})
+    monkeypatch.setattr(nfl_live, "week_games", lambda season, week, final: {})
+    monkeypatch.setattr(home, "player_status", lambda team, starts, now: "playing")
+    ctx = {"season": 2026, "sleeper_id": "S", "names": {1: "Tommy", 2: "Grady"}, "slots": ["WR", "BN"], "sleeper_roster_id": 1}
+    monkeypatch.setattr(league, "last_scored_week", lambda sid: 12)
+    me, them = box_score.game(_C(), ctx, 13, 3)["teams"]  # week 13 in progress
+    assert me["players"][0]["injury"] == "Questionable" and me["bench"][0]["injury"] == "IR"
+    assert them["players"][0]["injury"] is None
+    monkeypatch.setattr(league, "last_scored_week", lambda sid: 13)
+    me, _ = box_score.game(_C(), ctx, 13, 3)["teams"]  # finished week: no stale tags
+    assert me["bench"][0]["injury"] is None

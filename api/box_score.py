@@ -172,6 +172,9 @@ def add_projections(client: Any, ctx: dict[str, Any], week: int, final: bool, re
             if nfl_game and not final and p["status"] != "bye":  # ESPN's real game state beats the kickoff-time guess
                 p["status"] = {"pre": "waiting", "in": "playing", "post": "final"}.get(nfl_game["state"], p["status"])
             p["game"] = nfl_live.game_line(nfl_game)
+            # injury tag (Q, D, OUT, IR...) stays on all week, through kickoff and the final whistle (Tommy, 2026-11-29);
+            # a finished week drops it, since today's tag doesn't belong on an old week
+            p["injury"] = None if final else (str((info.get(pid) or {}).get("injury_status") or "").strip() or None)
             kick = starts.get(home.NFLVERSE_TEAMS.get(p["team"] or "", p["team"] or ""))
             p["kickoff"] = kick.isoformat() if kick else None
             p["line"] = nfl_live.stat_line((lines.get(pid) or {}).get("stats"), p["pos"]) if p["status"] in ("playing", "final") else []

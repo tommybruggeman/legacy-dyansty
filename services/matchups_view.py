@@ -482,6 +482,17 @@ def _line_html(p: dict) -> str:
         f'<span class="{tone.get(x.get("tone"), "")}">{html.escape(str(x.get("text") or ""))}</span>' for x in parts) + "</span>"
 
 
+INJURY_SHORT = {"questionable": "Q", "doubtful": "D", "out": "OUT", "ir": "IR", "pup": "PUP", "sus": "SUS"}
+
+
+def _injury_html(p: dict) -> str:
+    """Injury tag (Q, D, OUT, IR...) next to the name before, during and after his game, like the app (Tommy, 2026-11-29)."""
+    tag = str(p.get("injury") or "").strip()
+    if not tag:
+        return ""
+    return f' <span class="bx-hurt">{html.escape(INJURY_SHORT.get(tag.lower(), tag.upper()))}</span>'
+
+
 def _proj_tone(p: dict) -> str:
     """Like Sleeper (and the app): while his game is live, the live projection is green when it is tracking above
     his pregame projection and red when below. Compared as shown, to one decimal."""
@@ -510,7 +521,7 @@ def box_score_html(game: dict) -> str:
             rows.append(
                 f'<div class="bx-row{live_cls}">'
                 f'<span class="bx-slot">{html.escape(str(p.get("slot") or ""))}</span>'
-                f'<span class="bx-name">{html.escape(str(p.get("name") or ""))}'
+                f'<span class="bx-name">{html.escape(str(p.get("name") or ""))}{_injury_html(p)}'
                 f'<span class="bx-sub">{html.escape(str(p.get("pos") or ""))}{" · " + html.escape(str(p["team"])) if p.get("team") else ""}{" · " + rank if rank else ""}</span>'
                 f'{_game_html(p)}{_line_html(p)}</span>'
                 f'<span class="bx-num">{pts}<span class="bx-sub{proj_cls}">proj {proj_txt}</span></span>'
@@ -540,6 +551,7 @@ def box_score_html(game: dict) -> str:
         '.bx-row.live{background:rgba(255,255,255,.05);padding-left:6px;border-radius:6px}'
         '.bx-row.live.ball{background:linear-gradient(90deg,rgba(200,155,74,.22),transparent 75%);box-shadow:inset 3px 0 0 #C89B4A}'
         '.bx-row.live.rz{background:linear-gradient(90deg,rgba(224,85,85,.22),transparent 75%);box-shadow:inset 3px 0 0 #E05555}'
+        '.bx-hurt{border:1px solid #E05555;background:#3A1A1A;color:#EF7A7A;font-size:.6rem;font-weight:900;padding:0 4px;border-radius:4px;vertical-align:2px}'
         '.bx-tag{background:#E05555;color:#fff;font-size:.56rem;font-weight:900;padding:0 3px;border-radius:3px;letter-spacing:.3px;vertical-align:1px}'
         '.bx-game{display:block;font-size:.72rem;opacity:.75}.bx-game b{color:#F5EBD7}.bx-game .bx-rz{color:#ff7d7d;font-weight:800}'
         '.bx-line{display:block;font-size:.74rem;font-weight:600;opacity:.9}.bx-good{color:#4CC38A;font-weight:800}.bx-bad{color:#ef7a7a;font-weight:800}'
