@@ -69,7 +69,7 @@ def page_title(phase_name: str, today: date, *, game_today: bool = False, playof
                rookie_draft_at: str | None = None, fa_auction_at: str | None = None) -> str:
     """Home's big page title, named for the stretch of the year (Tommy, 2026-11-29). The week lives on the card's
     gold WK chip, so titles never repeat it. In season: Recap (Tuesday), Game Day (an NFL game today), else
-    Game Week. Playoffs: the round I'm in (Semifinals / Championship), else Playoffs; Tuesday is still Recap.
+    Game Prep. Playoffs: the round I'm in (Semifinals / Championship), else Playoffs; Tuesday is still Recap.
     Offseason: Draft Week / Draft Night and Auction Week / Bidding Day around the dates set in Settings,
     otherwise Offseason (until the June 30 rollover) and Draft Prep."""
     if phase_name in ("decisions", "draft_prep"):
@@ -84,7 +84,7 @@ def page_title(phase_name: str, today: date, *, game_today: bool = False, playof
         return "Recap"
     if phase_name == "playoffs":
         return ROUND_TITLES.get(str(playoff_label or ""), "Playoffs")
-    return "Game Day" if game_today else "Game Week"
+    return "Game Day" if game_today else "Game Prep"
 
 
 def game_today(kickoff_times: Iterable[datetime], today: date) -> bool:

@@ -68,7 +68,7 @@ export default function Home() {
   if (!data) return null;
 
   // The server names the stretch of the year (Tommy, 2026-11-29); the week sits on the matchup card's WK chip.
-  const heading = data.title || ({ decisions: 'Offseason', draft_prep: 'Draft Prep', recap: 'Recap', playoffs: 'Playoffs' } as Record<string, string>)[data.phase] || 'Game Week';
+  const heading = data.title || ({ decisions: 'Offseason', draft_prep: 'Draft Prep', recap: 'Recap', playoffs: 'Playoffs' } as Record<string, string>)[data.phase] || 'Game Prep';
 
   return (
     <Screen loading={loading}>

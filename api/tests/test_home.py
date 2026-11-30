@@ -255,7 +255,7 @@ def test_page_title_by_phase():
     from datetime import date as _d, datetime as _dt, timezone as _tz
     sun, tue, wed = _d(2026, 11, 29), _d(2026, 12, 1), _d(2026, 12, 2)
     assert home.page_title("recap", tue) == "Recap"
-    assert home.page_title("game_day", wed) == "Game Week"
+    assert home.page_title("game_day", wed) == "Game Prep"
     assert home.page_title("game_day", sun, game_today=True) == "Game Day"
     assert home.page_title("playoffs", _d(2026, 12, 20), playoff_label="Semifinal") == "Semifinals"
     assert home.page_title("playoffs", _d(2026, 12, 27), playoff_label="Championship") == "Championship"
