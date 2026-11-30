@@ -154,7 +154,8 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
       {tint ? <LinearGradient colors={tint as [string, string]} start={{ x: right ? 1 : 0, y: 0 }} end={{ x: right ? 0.2 : 0.8, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[styles.info, right && styles.infoRight, held && styles.heldDim]}>
         <Pressable onPress={() => router.push(`/player/${p.player_id}`)} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
-          <Text style={styles.name} numberOfLines={1}>{shortName(p.name)}</Text>
+          {/* Whole name, shrunk to fit beside its tags instead of cut off with "..." (Tommy, 2026-11-30) */}
+          <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{shortName(p.name)}</Text>
           {held ? <View style={[styles.heldTag, held === 'ir' && styles.heldTagIr]}><Text style={[styles.heldTagText, held === 'ir' && styles.irText]}>{held === 'ir' ? 'IR' : 'T'}</Text></View> : null}
           {hurt && !(held === 'ir' && hurt === 'IR') ? <View style={[styles.heldTag, styles.heldTagIr]}><Text style={[styles.heldTagText, styles.irText]}>{hurt}</Text></View> : null}
           {bench && p.pos ? <Text style={styles.benchPos}>{p.pos}</Text> : null}
