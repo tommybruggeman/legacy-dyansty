@@ -48,7 +48,7 @@ jobs:
             # where owners spend time in the app and website (numbers only, owners unnamed)
             # our own player status feed (ESPN report) vs the app's nightly Sleeper status; saves nothing
             status_probe) python -m scripts.status_probe ;;
-            news_probe) python -m scripts.news_probe ;;
+            news_probe) PROBE_MODE=tool python -m scripts.news_probe ;;
             practice_probe) PROBE_GSIS="${{ inputs.minutes }}" python -m scripts.practice_probe ;;
             # is Owner activity catching every owner? (numbers only, owners unnamed)
             activity_health) python -m scripts.activity_health --days "${{ inputs.minutes == '230' && '14' || inputs.minutes }}" ;;

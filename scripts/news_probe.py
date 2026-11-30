@@ -71,5 +71,25 @@ def main() -> int:
     return 0
 
 
+
+
+
+def tool_check() -> None:
+    """The GM tool on real feeds: what it returns for the probe team and how big it is (public NFL news only)."""
+    from league_ai.tools.team_news import team_news_tools
+
+    tool = team_news_tools()[0]
+    for team, player in ((os.environ.get("PROBE_TEAM", "SF"), None), ("SF", "Deebo Samuel"), ("KC", None)):
+        started = __import__("time").monotonic()
+        out = tool.fn(team=team, player=player)
+        text = json.dumps(out, separators=(",", ":"), default=str)
+        print(f"\n### get_team_news({team}, {player}): {len(text)} chars (~{len(text) // 4} tokens), {__import__('time').monotonic() - started:.1f}s")
+        print(json.dumps(out, indent=1, default=str)[:6000])
+
+
 if __name__ == "__main__":
+    if os.environ.get("PROBE_MODE") == "tool":
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        tool_check()
+        sys.exit(0)
     sys.exit(main())
