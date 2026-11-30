@@ -1,5 +1,6 @@
 # The App Store preview video: the workflow records the simulator while this runs (cut to 29 seconds).
-# On a game day it opens the live matchup from Home; any other day it tours Home, My Team and League.
+# On a game day it opens the live matchup from Home; any other day it tours Home, My Team, League and the GM.
+# Only upward swipes: pulling down opens the league search on every page.
 appId: com.tommybruggeman.legacydynasty
 ---
 - launchApp
@@ -7,13 +8,7 @@ appId: com.tommybruggeman.legacydynasty
     visible: "Home(, tab.*)?"
     timeout: 60000
 - waitForAnimationToEnd:
-    timeout: 5000
-- swipe:
-    direction: UP
-    duration: 1500
-- swipe:
-    direction: DOWN
-    duration: 1200
+    timeout: 4000
 - runFlow:
     when:
       visible: "VS"
@@ -29,31 +24,24 @@ appId: com.tommybruggeman.legacydynasty
       - swipe:
           direction: UP
           duration: 2500
-      - swipe:
-          direction: DOWN
-          duration: 2500
-- runFlow:
-    when:
-      notVisible: "VS"
-    commands:
-      - tapOn: "My Team(, tab.*)?"
-      - waitForAnimationToEnd:
-          timeout: 5000
-      - swipe:
-          direction: UP
-          duration: 2000
-      - swipe:
-          direction: DOWN
-          duration: 1500
-      - tapOn: "League(, tab.*)?"
-      - waitForAnimationToEnd:
-          timeout: 5000
-      - swipe:
-          direction: UP
-          duration: 2000
-      - swipe:
-          direction: DOWN
-          duration: 1500
-      - tapOn: "Front Office(, tab.*)?"
-      - waitForAnimationToEnd:
-          timeout: 5000
+      - back
+- swipe:
+    direction: UP
+    duration: 2200
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn: "My Team(, tab.*)?"
+- waitForAnimationToEnd:
+    timeout: 4000
+- swipe:
+    direction: UP
+    duration: 2200
+- tapOn: "League(, tab.*)?"
+- waitForAnimationToEnd:
+    timeout: 4000
+- swipe:
+    direction: UP
+    duration: 2200
+- tapOn: "Front Office(, tab.*)?"
+- waitForAnimationToEnd:
+    timeout: 5000
