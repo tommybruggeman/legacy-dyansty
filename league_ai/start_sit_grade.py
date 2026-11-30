@@ -84,7 +84,10 @@ def grade(lineups: Iterable[Mapping[str, Any]], projections: Callable[[int, int]
                 pos = s["pos"]
                 top = max(proj[sid], proj[bid])
                 tier = "high" if top >= TIER_HIGH else "mid" if top >= TIER_MID else "low"
-                buckets = ["all", "close" if close else "clear", "weeks_1_5" if week <= EARLY_WEEKS else "weeks_6_on", f"pos_{pos}",
+                ea, eb = score["engine_live"]
+                share = abs(ea - eb) / max(ea, eb) if max(ea, eb) > 0 else 0.0
+                margin = "margin_lt10" if share < 0.10 else "margin_10_25" if share < 0.25 else "margin_gt25"
+                buckets = [margin, "all", "close" if close else "clear", "weeks_1_5" if week <= EARLY_WEEKS else "weeks_6_on", f"pos_{pos}",
                            # where each position struggles: close calls, early season, and how big the players are
                            f"{pos}_{'close' if close else 'clear'}", f"{pos}_{'weeks_1_5' if week <= EARLY_WEEKS else 'weeks_6_on'}", f"{pos}_tier_{tier}",
                            # for the app's report card (saved to the database, never printed: the logs are public)
@@ -457,7 +460,7 @@ def main() -> None:
             continue
         res = run_league(client, lg["id"], str(lg["sleeper_league_id"]), blends=blends)
         print(f"league {n}: {res['lineups']} lineups, seasons {res['seasons']}, coverage {res.get('coverage')}")
-        buckets = ["all", "close", "clear", "weeks_1_5", "weeks_6_on"]
+        buckets = ["all", "close", "clear", "weeks_1_5", "weeks_6_on", "margin_lt10", "margin_10_25", "margin_gt25"]
         for pos in SKILL:
             buckets += [f"pos_{pos}", f"{pos}_close", f"{pos}_clear", f"{pos}_weeks_1_5", f"{pos}_weeks_6_on", f"{pos}_tier_high", f"{pos}_tier_mid", f"{pos}_tier_low"]
         for bucket in buckets:

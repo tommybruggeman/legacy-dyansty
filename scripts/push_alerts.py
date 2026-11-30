@@ -42,6 +42,7 @@ OUT = {"out"}
 OFF_ROSTER = {"ir": "on IR", "sus": "suspended", "pup": "on PUP", "nfi": "on NFI", "na": "not active"}
 NOT_HEALTHY = OUT | set(OFF_ROSTER) | {"doubtful"}
 INACTIVE_LEAD = timedelta(minutes=35)
+UPGRADE_LEAD = timedelta(minutes=80)   # inactives come out ~90 minutes before kickoff
 LINEUP_LEAD = timedelta(hours=24)
 GAME_LENGTH = timedelta(hours=4)
 BACKSTOP = timedelta(hours=6)
@@ -136,7 +137,7 @@ def fresh_statuses(ids: Iterable[str]) -> dict[str, str]:
 
 def lineup_issues(*, week: int, slots: list[str], starters: list[str | None], info: Mapping[str, Mapping[str, Any]],
                   starts: Mapping[str, datetime], now: datetime, bench: list[dict[str, Any]], status: Mapping[str, str],
-                  tz: str | None = None) -> list[tuple[alerts.Alert, datetime, datetime]]:
+                  tz: str | None = None, proj: Mapping[str, float] | None = None) -> list[tuple[alerts.Alert, datetime, datetime]]:
     """(alert, send from, stale at) for every starter problem in one lineup that hasn't kicked off yet."""
     out = []
     sunday = main_kickoff(starts)
@@ -169,6 +170,8 @@ def lineup_issues(*, week: int, slots: list[str], starters: list[str | None], in
             else:
                 out.append((alerts.ruled_out(week=week, day=alerts.day_name(kick, tz), name=name, player_id=pid,
                                              body_part=_text(meta.get("injury_body_part")) or None, sub=sub), now, kick))
+        elif proj is not None and tag not in NOT_HEALTHY and kick - now <= UPGRADE_LEAD and alerts.clear_upgrade(proj.get(pid), sub):
+            out.append((alerts.lineup_upgrade(week=week, slot=slot, name=name, player_id=pid, proj=float(proj.get(pid) or 0), sub=sub), now, kick))
     return out
 
 
@@ -187,7 +190,7 @@ def game_day(lg: League) -> None:
                   .eq("season", lg.season).lte("week", week).order("week", desc=True).execute().data or [])
     every = {p for r in rosters.values() for p in (r.get("players") or [])}
     info = teams.player_info(lg.client, every)
-    soon = [t for t in starts.values() if timedelta(0) < t - now <= INACTIVE_LEAD + timedelta(minutes=10)]
+    soon = [t for t in starts.values() if timedelta(0) < t - now <= max(INACTIVE_LEAD, UPGRADE_LEAD) + timedelta(minutes=10)]
     status = fresh_statuses([p for r in rows for p in (r.get("starters") or []) if p and p != "0"]) if soon else {}
     lineup_rows = {r.get("roster_id"): r for r in rows}
     bench_ids = set()
@@ -201,6 +204,8 @@ def game_day(lg: League) -> None:
         ids = lineups.effective(slots, saved, sleeper_starters, active) if slots else sleeper_starters
         bench = [p for p in active if p not in set(ids)]
         bench_ids |= set(bench)
+        if soon:   # starters too, for the pre-kickoff re-check
+            bench_ids |= {p for p in ids if p and p != "0"}
         plans.append((rid, ids, bench))
     proj = projections.week_projections(lg.client, lg.sid, lg.season, week, sorted(bench_ids),
                                         {p: _text(info.get(p, {}).get("position")) for p in bench_ids},
@@ -217,7 +222,7 @@ def game_day(lg: League) -> None:
                 continue
             bench.append({"player_id": p, "name": _text(meta.get("full_name")) or p, "pos": _text(meta.get("position")), "proj": proj.get(p, 0)})
         for alert, start, stale in lineup_issues(week=week, slots=slots, starters=ids, info=info, starts=starts, now=now,
-                                                 bench=bench, status=status, tz=alerts.LEAGUE_TZ.key):
+                                                 bench=bench, status=status, tz=alerts.LEAGUE_TZ.key, proj=proj if soon else None):
             if now >= start:
                 lg.send(alert, users, expires_at=stale)
 
