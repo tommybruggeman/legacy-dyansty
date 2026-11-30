@@ -230,8 +230,9 @@ jobs:
           sleep 2
           maestro --device "$UDID" test "$GITHUB_WORKSPACE/mobile/store/maestro/video.yaml" || true
           sleep 1; kill -INT $REC; wait $REC || true
-          # App preview: 886x1920, 30 fps, H.264 with a silent stereo track, at most 30 s.
-          ffmpeg -loglevel error -y -i "$RUNNER_TEMP/live.mov" -f lavfi -i anullsrc=r=44100:cl=stereo -t 29 \
+          # App preview: the LAST 29 s (Maestro takes ~40 s to start, so the start is a still Home screen),
+          # 886x1920, 30 fps, H.264 with a silent stereo track.
+          ffmpeg -loglevel error -y -sseof -29 -i "$RUNNER_TEMP/live.mov" -f lavfi -i anullsrc=r=44100:cl=stereo -t 29 \
             -vf "scale=886:1920,setsar=1,fps=30" -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 10M -c:a aac -b:a 128k -shortest "$RUNNER_TEMP/preview.mp4"
           echo "video seconds: $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$RUNNER_TEMP/preview.mp4")"
           python3 store/media/posters.py "$RAW" "$OUT" "$FONTS"
