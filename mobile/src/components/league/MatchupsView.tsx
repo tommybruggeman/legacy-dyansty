@@ -157,7 +157,7 @@ const styles = StyleSheet.create({
   rankTop5: { backgroundColor: colors.gold },
   rankText: { color: colors.muted, fontSize: 12, fontWeight: '800' },
   rankCol: { width: 26, alignItems: 'center' },
-  rankProj: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: '#4A5C52', borderStyle: 'dashed' },
+  rankProj: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: '#5E7066', borderStyle: 'solid' },
   rankProjTop5: { borderColor: colors.gold, borderStyle: 'solid', borderWidth: 2, backgroundColor: 'rgba(194,164,92,0.08)' },
   rankTextProjTop5: { color: colors.gold },
   rankProjLabel: { color: colors.muted, fontSize: 7.5, fontWeight: '800', letterSpacing: 0.5, opacity: 0.8, marginTop: 2 },
