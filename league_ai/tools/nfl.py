@@ -968,6 +968,19 @@ def _play_probability(prof: Mapping[str, Any]) -> float | None:
         return None
 
 
+# How often the engine's pick scored more, graded on every saved lineup in both leagues, 2024-2026 (13,700 calls,
+# start_sit_grade margin buckets, 2026-11-29): a gap under 25% is close to a coin flip, a bigger gap is a clear call.
+TOSS_UP_SHARE = 0.25
+TOSS_UP_HIT, CLEAR_HIT = 56, 76
+
+
+def _how_sure(pa: float, pb: float) -> str:
+    if pa > 0 and pb >= (1 - TOSS_UP_SHARE) * pa:
+        return (f" (toss-up: within 25%; calls this close went the projection's way only ~{TOSS_UP_HIT}% of the time here, "
+                "so say it's a toss-up, give the lean and the one thing that would flip it)")
+    return f" (clear call: a 25%+ gap went the projection's way ~{CLEAR_HIT}% of the time here; only hard news overrules it)"
+
+
 def tool_compare_players(data: NflData, names: list[str], seasons: list[int] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     found = [m[0] for m in (data.find_players(n, limit=1) for n in names[:5]) if m]
@@ -1006,14 +1019,14 @@ def tool_compare_players(data: NflData, names: list[str], seasons: list[int] | N
             if len(rows) >= 2:
                 (a, pa), (b, pb) = sorted(rows, key=lambda r: -r[1])[:2]
                 risk = "; ".join(f"{n} is {c} to play" for n, c in doubt.items() if n in (a, b))
-                picks[pos] = (f"start {a} over {b}: {pa:g} vs {pb:g} if both play" + (" (close: within 10%, matchup and news can decide it)" if pb >= 0.9 * pa else "")
+                picks[pos] = (f"start {a} over {b}: {pa:g} vs {pb:g} if both play" + _how_sure(pa, pb)
                               + (f"; {risk}, so weigh that and who kicks off later (the pivot)" if risk else ""))
         flex = [r for pos in ("RB", "WR", "TE") for r in by_pos.get(pos, [])]
         if not picks and len({pos for pos in ("RB", "WR", "TE") if by_pos.get(pos)}) >= 2:
             # A flex call across positions (say a WR against an RB): same rule, highest projection first.
             (a, pa), (b, pb) = sorted(flex, key=lambda r: -r[1])[:2]
             risk = "; ".join(f"{n} is {c} to play" for n, c in doubt.items() if n in (a, b))
-            picks["FLEX"] = (f"start {a} over {b}: {pa:g} vs {pb:g} if both play" + (" (close: within 10%, matchup and news can decide it)" if pb >= 0.9 * pa else "")
+            picks["FLEX"] = (f"start {a} over {b}: {pa:g} vs {pb:g} if both play" + _how_sure(pa, pb)
                              + (f"; {risk}, so weigh that and who kicks off later (the pivot)" if risk else ""))
         if picks:
             out["engine_pick"] = picks
