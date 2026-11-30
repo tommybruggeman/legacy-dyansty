@@ -489,8 +489,8 @@ function ContractsTab({ team }: { team: TeamPage }) {
               <View style={ui.flex}>
                 <View style={styles.nameLine}>
                   <Text style={[ui.name, styles.shrink]} numberOfLines={1}>{p.name}</Text>
-                  <YearDots left={left} total={Math.max(p.total_years ?? 0, left)} />
                   {tag ? <Pill label={tag} tone={tag === 'IR' ? 'out' : 'gold'} /> : null}
+                  <YearDots left={left} total={Math.max(p.total_years ?? 0, left)} />
                 </View>
                 <Text style={[ui.sub, styles.subGap]}>{p.pos} · {p.ppg != null ? `${p.ppg.toFixed(1)} PPG` : 'no games yet'}</Text>
               </View>
