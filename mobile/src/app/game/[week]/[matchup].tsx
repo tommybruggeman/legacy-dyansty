@@ -316,7 +316,7 @@ const styles = StyleSheet.create({
   slot: { width: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
   slotText: { color: '#8E8676', fontSize: 10, fontWeight: '800' },
   nameWrap: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  name: { color: colors.text, fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  name: { color: colors.text, fontSize: 13, fontWeight: '800', flexShrink: 1 },
   teamChip: { flexShrink: 0, borderWidth: 1, borderRadius: 6, paddingHorizontal: 3, paddingVertical: 0 },
   teamChipText: { color: '#FFFFFF', fontSize: 7.5, fontWeight: '900', letterSpacing: 0.3 },
   points: { color: colors.text, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
