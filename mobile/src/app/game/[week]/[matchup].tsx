@@ -157,9 +157,9 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
         <Pressable onPress={() => router.push(`/player/${p.player_id}`)} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
           {/* Whole name, shrunk to fit beside its tags instead of cut off with "..." (Tommy, 2026-11-30) */}
           <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{shortName(p.name)}</Text>
+          {p.team ? <TeamChip team={p.team} /> : null}
           {held ? <View style={[styles.heldTag, held === 'ir' && styles.heldTagIr]}><Text style={[styles.heldTagText, held === 'ir' && styles.irText]}>{held === 'ir' ? 'IR' : 'T'}</Text></View> : null}
           {hurt && !(held === 'ir' && hurt === 'IR') ? <View style={[styles.heldTag, styles.heldTagIr]}><Text style={[styles.heldTagText, styles.irText]}>{hurt}</Text></View> : null}
-          {p.team ? <TeamChip team={p.team} /> : null}
         </Pressable>
         <GameText p={p} right={right} />
         <Text style={[styles.stats, align]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
