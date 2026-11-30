@@ -299,6 +299,10 @@ def render_league_rules(client: Any, league_id: str, rules: Mapping[str, Any]) -
             option_years = c2.number_input("Rookie option years", min_value=0, max_value=3,
                                            value=int(_f(rules.get("rookie_option_years"), 1)))
 
+        with _group("dates", "Draft &amp; auction dates", "Home shows Draft Week / Draft Night and Auction Week / Bidding Day around these (Mountain time). Leave blank until set."):
+            draft_day, draft_time = _event_inputs("Rookie draft", ai.rookie_draft_at, "draft")
+            auction_day, auction_time = _event_inputs("FA auction", ai.fa_auction_at, "auction")
+
         with _group("standings", "Standings &amp; trades"):
             c1, c2 = st.columns(2)
             win_points = c1.number_input("Points per win", min_value=0, max_value=10, value=int(ai.win_points))
@@ -367,6 +371,8 @@ def render_league_rules(client: Any, league_id: str, rules: Mapping[str, Any]) -
         ai.playoff_week_start = int(playoff_start)
         ai.playoff_round_weeks = int(round_weeks)
         ai.loser_bracket = bool(loser_bracket)
+        ai.rookie_draft_at = _event_value(draft_day, draft_time)
+        ai.fa_auction_at = _event_value(auction_day, auction_time)
         save_settings(client, ai)
     except Exception as exc:
         st.error(f"Rules not saved: {exc}")
@@ -374,6 +380,26 @@ def render_league_rules(client: Any, league_id: str, rules: Mapping[str, Any]) -
     st.cache_data.clear()
     st.session_state["league_rules_saved"] = True
     st.rerun()
+
+
+def _event_inputs(label: str, saved: str, key: str):
+    """A date (blank = not set) and a start time for one offseason event."""
+    from datetime import date as _date, time as _time
+    day, clock = None, _time(19, 0)
+    if saved:
+        try:
+            when = datetime.fromisoformat(saved)
+            day, clock = when.date(), when.time()
+        except ValueError:
+            pass
+    c1, c2 = st.columns(2)
+    picked = c1.date_input(f"{label} date", value=day, key=f"event_{key}_day")
+    at = c2.time_input(f"{label} start", value=clock, key=f"event_{key}_time")
+    return picked, at
+
+
+def _event_value(day, clock) -> str:
+    return f"{day.isoformat()}T{clock.strftime('%H:%M')}" if day else ""
 
 
 # ------------------------------------------------------------ Contracts

@@ -249,3 +249,32 @@ def test_top_projected_keeps_five_per_position_best_first():
     assert [r["player_id"] for r in rows] == ["q", "r0", "r1", "new", "r2", "r3"]   # out skipped, 5 RBs kept
     assert rows[0]["is_mine"] and rows[0]["last"] == 30.2 and rows[0]["avg"] == 21.0
     assert rows[3]["avg"] is None and rows[3]["owner"] is None
+
+
+def test_page_title_by_phase():
+    from datetime import date as _d, datetime as _dt, timezone as _tz
+    sun, tue, wed = _d(2026, 11, 29), _d(2026, 12, 1), _d(2026, 12, 2)
+    assert home.page_title("recap", tue) == "Recap"
+    assert home.page_title("game_day", wed) == "Game Week"
+    assert home.page_title("game_day", sun, game_today=True) == "Game Day"
+    assert home.page_title("playoffs", _d(2026, 12, 20), playoff_label="Semifinal") == "Semifinals"
+    assert home.page_title("playoffs", _d(2026, 12, 27), playoff_label="Championship") == "Championship"
+    assert home.page_title("playoffs", _d(2026, 12, 20), playoff_label="7th place") == "Playoffs"
+    assert home.page_title("playoffs", _d(2026, 12, 22), playoff_label="Championship") == "Recap"
+    assert home.page_title("decisions", _d(2027, 2, 1)) == "Offseason"
+    assert home.page_title("draft_prep", _d(2027, 7, 10)) == "Draft Prep"
+    kick = _dt(2026, 11, 29, 18, 0, tzinfo=_tz.utc)
+    assert home.game_today([kick], sun) and not home.game_today([kick], wed)
+
+
+def test_page_title_draft_and_auction():
+    from datetime import date as _d
+    draft, auction = "2027-07-24T19:00", "2027-08-01T18:00"
+    t = lambda day: home.page_title("draft_prep", day, rookie_draft_at=draft, fa_auction_at=auction)
+    assert t(_d(2027, 7, 16)) == "Draft Prep"
+    assert t(_d(2027, 7, 17)) == "Draft Week"
+    assert t(_d(2027, 7, 24)) == "Draft Night"
+    assert t(_d(2027, 7, 25)) == "Auction Week"
+    assert t(_d(2027, 8, 1)) == "Bidding Day"
+    assert t(_d(2027, 8, 2)) == "Draft Prep"
+    assert home.page_title("draft_prep", _d(2027, 7, 24), rookie_draft_at="bad") == "Draft Prep"

@@ -859,6 +859,8 @@ export type HomeBottom =
       needs: { points: number; to_pass: string; who: string; who_is_me: boolean; to_pass_is_me: boolean } | null;
     } | null; scoreboard?: { matchup_id: number; teams: BoardSide[]; mine: boolean }[] };
 export type HomeData = {
+  // Home's page title for this stretch of the year (Game Day, Recap, Draft Week...); older servers send none.
+  title?: string | null;
   phase: 'game_day' | 'recap' | 'playoffs' | 'decisions' | 'draft_prep';
   season: number;
   week: number;

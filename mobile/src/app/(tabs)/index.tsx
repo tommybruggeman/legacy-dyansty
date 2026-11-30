@@ -67,10 +67,8 @@ export default function Home() {
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 
-  // The day still picks which Home shows (recap, game day...), it just isn't printed.
-  const heading = data.phase === 'decisions' || data.phase === 'draft_prep'
-    ? `${data.season + (data.phase === 'draft_prep' ? 0 : 1)} offseason`
-    : data.phase === 'playoffs' ? `Playoffs · Week ${data.week}` : `Week ${data.week}`;
+  // The server names the stretch of the year (Tommy, 2026-11-29); the week sits on the matchup card's WK chip.
+  const heading = data.title || ({ decisions: 'Offseason', draft_prep: 'Draft Prep', recap: 'Recap', playoffs: 'Playoffs' } as Record<string, string>)[data.phase] || 'Game Week';
 
   return (
     <Screen loading={loading}>
@@ -97,10 +95,15 @@ const initials = (name: string) => name.split(' ').map((w) => w[0]).join('').sli
 
 // ---- pieces ----------------------------------------------------------------
 
-function Eyebrow({ children, right }: { children: string; right?: ReactNode }) {
+// chip: the game week as a small solid gold tag in front of the title ("WK 12 · VS CHASEN" read weird under the
+// page's own title, Tommy 2026-11-29).
+function Eyebrow({ children, right, chip }: { children: string; right?: ReactNode; chip?: string }) {
   return (
     <View style={styles.between}>
-      <Text style={styles.cardEyebrow}>{children}</Text>
+      <View style={styles.eyebrowLeft}>
+        {chip ? <View style={styles.weekChip}><Text style={styles.weekChipText}>{chip}</Text></View> : null}
+        <Text style={styles.cardEyebrow} numberOfLines={1}>{children}</Text>
+      </View>
       {typeof right === 'string' ? <Text style={styles.dimSmall}>{right}</Text> : right ?? null}
     </View>
   );
@@ -140,8 +143,8 @@ function SplitOdds({ odds }: { odds: [number, number] }) {
 }
 
 // final: the matchup is over, so a gold WINNER tag sits under the winning score (the losing score is already dimmed).
-function Hero({ title, pill, me, them, week, matchupId, meLabel, themLabel, badges, showScores = true, proj, odds, final = false, vsSub, note }: {
-  title: string; pill?: ReactNode; me: HomeSide; them?: HomeSide | null; week: number; matchupId?: number;
+function Hero({ title, chip, pill, me, them, week, matchupId, meLabel, themLabel, badges, showScores = true, proj, odds, final = false, vsSub, note }: {
+  title: string; chip?: string; pill?: ReactNode; me: HomeSide; them?: HomeSide | null; week: number; matchupId?: number;
   meLabel?: string; themLabel?: string; badges: Badge[]; showScores?: boolean; proj?: [number, number] | null;
   odds?: [number, number] | null; final?: boolean; vsSub?: string | null; note?: string | null;
 }) {
@@ -161,7 +164,7 @@ function Hero({ title, pill, me, them, week, matchupId, meLabel, themLabel, badg
   return (
     <Pressable onPress={open}>
       <Card gold>
-        <Eyebrow right={pill}>{title}</Eyebrow>
+        <Eyebrow right={pill} chip={chip}>{title}</Eyebrow>
         <View style={styles.vs}>
           <Side s={me} label={meLabel ?? 'You'} lead={!total || ahead} projected={proj?.[0]} />
           <View style={styles.vsMid}>
@@ -209,6 +212,7 @@ function LiveHero({ data, title, pill, done }: { data: HomeData; title: string; 
   return (
     <Hero
       title={title}
+      chip={`WK ${data.week}`}
       pill={pill ?? <LivePill data={data} />}
       me={me}
       them={g.them}
@@ -354,7 +358,7 @@ function UpNext({ them, week, series }: { them: HomeSide; week: number; series?:
   return (
     <Pressable onPress={them.team_id ? () => router.push(`/team/${them.team_id}`) : undefined}>
       <Card>
-        <Eyebrow>{`UP NEXT · WEEK ${week}`}</Eyebrow>
+        <Eyebrow chip={`WK ${week}`}>UP NEXT</Eyebrow>
         <View style={styles.upNext}>
           <Avatar uri={them.avatar} name={them.name} size={40} />
           <View style={ui.flex}>
@@ -407,7 +411,8 @@ function RecapHero({ data }: { data: HomeData }) {
   const won = game.me.score > (game.them?.score ?? 0);
   return (
     <Hero
-      title={`WEEK ${r.week} FINAL${game.them ? ` · VS ${firstName(game.them.name ?? '').toUpperCase()}` : ''}`}
+      title={game.them ? `VS ${firstName(game.them.name ?? '').toUpperCase()}` : 'BYE'}
+      chip={`WK ${r.week}`}
       pill={<Pill label={won ? 'WIN' : game.me.score === game.them?.score ? 'TIE' : 'LOSS'} tone={won ? 'live' : 'out'} />}
       me={game.me}
       them={game.them}
@@ -423,7 +428,7 @@ function GameDay({ data }: { data: HomeData }) {
   if (!g?.me) {
     return (
       <>
-        <Card gold><Eyebrow>{`WEEK ${data.week}`}</Eyebrow><Text style={[ui.sub, styles.gap]}>No game this week.</Text></Card>
+        <Card gold><Eyebrow chip={`WK ${data.week}`}>NO GAME</Eyebrow><Text style={[ui.sub, styles.gap]}>No game this week.</Text></Card>
         <AskBar placeholder="Ask your GM…" />
         {data.bottom ? <GameDayBottom bottom={data.bottom} week={data.week} />
           : data.standings?.length ? <Standings rows={data.standings} playoffTeams={data.playoff_teams} /> : null}
@@ -433,7 +438,7 @@ function GameDay({ data }: { data: HomeData }) {
   const mine = data.players?.me ?? [];
   const theirs = data.players?.them ?? [];
   const started = g.me.score > 0 || (g.them?.score ?? 0) > 0 || mine.some((p) => p.status !== 'waiting' && p.status !== 'empty' && p.status !== 'bye');
-  const title = `WEEK ${data.week}${g.them ? ` · VS ${firstName(g.them.name ?? '').toUpperCase()}` : ''}`;
+  const title = g.them ? `VS ${firstName(g.them.name ?? '').toUpperCase()}` : 'BYE';
 
   if (!started) {
     const first = mine.filter((p) => p.kickoff).sort((a, b) => (a.kickoff! < b.kickoff! ? -1 : 1));
@@ -493,6 +498,7 @@ function PreGameHero({ data, title }: { data: HomeData; title: string }) {
   return (
     <Hero
       title={title}
+      chip={`WK ${data.week}`}
       me={g.me!}
       them={g.them}
       week={data.week}
@@ -604,7 +610,8 @@ function PlayoffHeroCard({ data, pg, box, carry }: { data: HomeData; pg: HomePla
   const note = pg.legs > 1 ? (final ? 'Final · round total, both weeks' : `Week ${pg.leg} of ${pg.legs} · round total`) : null;
   return (
     <Hero
-      title={`WEEK ${data.week}${them ? ` · VS ${them.toUpperCase()}` : ''}`}
+      title={them ? `VS ${them.toUpperCase()}` : 'BYE'}
+      chip={`WK ${data.week}`}
       pill={<LivePill data={data} />}
       me={me}
       them={pg.them ? asSide(pg.them, score?.[1]) : null}
@@ -649,7 +656,8 @@ function PlayoffRecapCard({ data, pg, week, weekScore, rank, box }: {
     : [[ordinal(rank), 'HIGH SCORE'], [vsProj, 'VS PROJ'], [nextLabel(data.playoff_game?.label), 'UP NEXT']];
   return (
     <Hero
-      title={`WEEK ${week}${midRound ? '' : ' FINAL'}${them ? ` · VS ${them.toUpperCase()}` : ''}`}
+      title={them ? `VS ${them.toUpperCase()}` : 'BYE'}
+      chip={`WK ${week}`}
       pill={pill}
       me={asSide(pg.me)}
       them={pg.them ? asSide(pg.them) : null}
@@ -679,7 +687,7 @@ function ByeHero({ data }: { data: HomeData }) {
     : b.feeder?.names.length === 2 ? `Week ${b.next_week}: you play the ${b.feeder.names.map(firstName).join('–')} ${b.feeder.kind === 'w' ? 'winner' : 'loser'}` : '') : '';
   return (
     <Card gold>
-      <Eyebrow right={<LivePill data={data} />}>{`BYE WEEK · WITH ${them.toUpperCase()}`}</Eyebrow>
+      <Eyebrow right={<LivePill data={data} />} chip={`WK ${data.week}`}>{`BYE · WITH ${them.toUpperCase()}`}</Eyebrow>
       <View style={styles.vs}>
         {side(b.me, 'You')}
         <View style={styles.vsMid}>
@@ -930,6 +938,9 @@ const styles = StyleSheet.create({
   meText: { color: colors.gold, fontWeight: '800', fontSize: 13 },
   between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cardEyebrow: { color: colors.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, flexShrink: 1 },
+  eyebrowLeft: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
+  weekChip: { backgroundColor: colors.gold, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, marginRight: 8 },
+  weekChipText: { color: colors.bg, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   dimSmall: { color: colors.muted, fontSize: 12 },
   dim: { color: colors.muted },
   gap: { marginTop: 8 },

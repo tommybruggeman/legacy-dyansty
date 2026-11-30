@@ -53,6 +53,45 @@ def phase(today: date, league_status: str | None, week: int, playoff_start: int 
     return "draft_prep"
 
 
+EVENT_WEEK_DAYS = 7  # "Draft Week" / "Auction Week" cover the 7 days before the event
+EVENT_TZ = ZoneInfo("America/Denver")  # Settings saves the draft/auction start in league (Mountain) time
+ROUND_TITLES = {"Championship": "Championship", "Semifinal": "Semifinals", "Quarterfinal": "Quarterfinals"}
+
+
+def _event_day(value: str | None) -> date | None:
+    try:
+        return datetime.fromisoformat(str(value or "")[:16]).date() if value else None
+    except ValueError:
+        return None
+
+
+def page_title(phase_name: str, today: date, *, game_today: bool = False, playoff_label: str | None = None,
+               rookie_draft_at: str | None = None, fa_auction_at: str | None = None) -> str:
+    """Home's big page title, named for the stretch of the year (Tommy, 2026-11-29). The week lives on the card's
+    gold WK chip, so titles never repeat it. In season: Recap (Tuesday), Game Day (an NFL game today), else
+    Game Week. Playoffs: the round I'm in (Semifinals / Championship), else Playoffs; Tuesday is still Recap.
+    Offseason: Draft Week / Draft Night and Auction Week / Bidding Day around the dates set in Settings,
+    otherwise Offseason (until the June 30 rollover) and Draft Prep."""
+    if phase_name in ("decisions", "draft_prep"):
+        for at, week_title, day_title in ((rookie_draft_at, "Draft Week", "Draft Night"), (fa_auction_at, "Auction Week", "Bidding Day")):
+            day = _event_day(at)
+            if day == today:
+                return day_title
+            if day and 0 < (day - today).days <= EVENT_WEEK_DAYS:
+                return week_title
+        return "Offseason" if phase_name == "decisions" else "Draft Prep"
+    if phase_name == "recap" or (phase_name == "playoffs" and today.weekday() == 1):
+        return "Recap"
+    if phase_name == "playoffs":
+        return ROUND_TITLES.get(str(playoff_label or ""), "Playoffs")
+    return "Game Day" if game_today else "Game Week"
+
+
+def game_today(kickoff_times: Iterable[datetime], today: date) -> bool:
+    """Any NFL kickoff on Home's calendar day (Pacific, same clock as the phase)."""
+    return any(k.astimezone(HOME_TZ).date() == today for k in kickoff_times)
+
+
 def schedule_week(gamedays: dict[int, str], today: date) -> int | None:
     """The NFL week Home shows, from our own schedule: the first week whose last game
     day is today or later. Monday night's week holds until that day is over, then
