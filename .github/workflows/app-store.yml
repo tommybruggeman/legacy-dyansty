@@ -200,6 +200,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "240000"
         run: |
           brew tap mobile-dev-inc/tap && brew install mobile-dev-inc/tap/maestro ffmpeg
           pip install -q pillow "pyjwt[crypto]" requests
@@ -215,6 +216,7 @@ jobs:
           curl -sSL -o "$FONTS/Oswald.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf"
           curl -sSL -o "$FONTS/Inter.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf"
           touch "$RUNNER_TEMP/shots-start"
+          sleep 20  # let the freshly booted simulator settle before Maestro installs its driver
           (cd "$RAW" && maestro --device "$UDID" test -e REVIEW_EMAIL="$REVIEW_EMAIL" -e REVIEW_PASSWORD="$REVIEW_PASSWORD" "$GITHUB_WORKSPACE/mobile/store/maestro/media.yaml")
           find "$GITHUB_WORKSPACE" "$HOME/.maestro" -name 'raw-*.png' -newer "$RUNNER_TEMP/shots-start" -not -path "$RAW/*" -exec mv {} "$RAW/" \; 2>/dev/null || true
           echo "raw screens: $(ls "$RAW" | wc -l | tr -d ' ')"
