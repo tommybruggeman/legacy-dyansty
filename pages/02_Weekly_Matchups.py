@@ -667,7 +667,7 @@ div[data-testid="stSelectbox"] > div > div {
 .mm-rank.is-proj {
     background: transparent;
 
-    border: 1.5px dashed rgba(255,255,255,.22);
+    border: 1.5px solid rgba(255,255,255,.28);
 
     box-sizing: border-box;
 
