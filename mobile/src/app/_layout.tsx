@@ -11,6 +11,7 @@ import { listenForTaps, registerIfAllowed } from '../lib/push';
 import { SessionProvider, useSession } from '../lib/session';
 import { installCrashReporter, touchLogger, useScreenTime } from '../lib/telemetry';
 import { colors } from '../lib/theme';
+import { useLiveUpdates } from '../lib/liveUpdates';
 
 export { ScreenError as ErrorBoundary } from '../components/ScreenState';
 
@@ -21,6 +22,7 @@ installCrashReporter();
 function RootStack() {
   const { session, loading } = useSession();
   const signedIn = !!session;
+  useLiveUpdates();
   useScreenTime(signedIn);
   useEffect(() => {
     if (!signedIn) return;
