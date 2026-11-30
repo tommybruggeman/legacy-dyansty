@@ -1,0 +1,45 @@
+# App Store posters and preview video: signs in with the App Review login and captures the real screens
+# that mobile/store/media/posters.py frames. Run by .github/workflows/app-store.yml (media option).
+appId: com.tommybruggeman.legacydynasty
+---
+- launchApp:
+    clearState: true
+- tapOn: "Email"
+- inputText: ${REVIEW_EMAIL}
+- tapOn: "Password"
+- inputText: ${REVIEW_PASSWORD}
+- pressKey: Enter
+- tapOn:
+    text: "Sign in"
+    optional: true
+- tapOn:
+    text: "Not Now"
+    optional: true
+- extendedWaitUntil:
+    visible: "My Team(, tab.*)?"
+    timeout: 120000
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: raw-home
+- tapOn: "My Team(, tab.*)?"
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: raw-my-team
+- tapOn: "League(, tab.*)?"
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: raw-league
+- tapOn: "Front Office(, tab.*)?"
+- waitForAnimationToEnd:
+    timeout: 15000
+- tapOn: "Ask your assistant GM.*"
+- inputText: "Who should I start at flex this week?"
+- tapOn: "↑"
+- extendedWaitUntil:
+    visible: ".*Report.*"
+    timeout: 120000
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: raw-gm
+- tapOn: "Home(, tab.*)?"

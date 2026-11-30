@@ -1,0 +1,31 @@
+# The live-matchup preview video: the workflow records the simulator while this runs (about 25 seconds).
+appId: com.tommybruggeman.legacydynasty
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "VS"
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 5000
+- swipe:
+    direction: UP
+    duration: 1500
+- swipe:
+    direction: DOWN
+    duration: 1200
+- tapOn: "VS"
+- waitForAnimationToEnd:
+    timeout: 8000
+- swipe:
+    direction: UP
+    duration: 2500
+- waitForAnimationToEnd:
+    timeout: 4000
+- swipe:
+    direction: UP
+    duration: 2500
+- waitForAnimationToEnd:
+    timeout: 4000
+- swipe:
+    direction: DOWN
+    duration: 2500

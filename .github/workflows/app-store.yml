@@ -23,6 +23,14 @@ on:
         description: Submit for review after uploading the listing
         type: boolean
         default: false
+      media:
+        description: Posters + preview video from the real app, uploaded to a draft version (no submit)
+        type: boolean
+        default: false
+      media_version:
+        description: Draft version for the posters and video
+        required: false
+        default: "1.0.1"
       status_only:
         description: Only print the App Store review status (changes nothing)
         type: boolean
@@ -114,7 +122,7 @@ jobs:
           echo "Submitting build $BUILD"
 
       - name: Simulator build
-        if: ${{ inputs.screenshots }}
+        if: ${{ inputs.screenshots || inputs.media }}
         working-directory: mobile
         run: |
           npm ci
@@ -123,7 +131,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sim" && tar -xzf "$RUNNER_TEMP/sim.tar.gz" -C "$RUNNER_TEMP/sim"
 
       - name: Take screenshots
-        if: ${{ inputs.screenshots }}
+        if: ${{ inputs.screenshots && !inputs.media }}
         working-directory: mobile
         run: |
           brew tap mobile-dev-inc/tap && brew install mobile-dev-inc/tap/maestro
@@ -148,7 +156,7 @@ jobs:
       # On a failed run, say which known screen it's stuck on. Public log: only fixed phrases and
       # sign-in error lines are printed, never team or player names.
       - name: Where the screenshots got stuck
-        if: ${{ failure() && inputs.screenshots }}
+        if: ${{ failure() && (inputs.screenshots || inputs.media) }}
         run: |
           UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; print([d for ds in json.load(sys.stdin)['devices'].values() for d in ds][0]['udid'])")
           maestro --device "$UDID" hierarchy > "$RUNNER_TEMP/h.json" 2>/dev/null || true
@@ -176,14 +184,56 @@ jobs:
 
       # On a failed run, Maestro's own screenshots of where it got stuck (kept 1 day).
       - name: Keep screenshot debug output
-        if: ${{ failure() && inputs.screenshots }}
+        if: ${{ failure() && (inputs.screenshots || inputs.media) }}
         uses: actions/upload-artifact@v4
         with:
           name: maestro-debug
           path: ~/.maestro/tests
           retention-days: 1
 
+      # Real screens framed as posters plus a recorded live-matchup video, uploaded to a draft version only.
+      # The captures never leave this runner except to App Store Connect (no artifacts: they show league data).
+      - name: Posters and preview video
+        if: ${{ inputs.media }}
+        working-directory: mobile
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          brew tap mobile-dev-inc/tap && brew install mobile-dev-inc/tap/maestro ffmpeg
+          pip install -q pillow "pyjwt[crypto]" requests
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devs = json.load(sys.stdin)['devices']
+          pro = [d for runtime, ds in devs.items() if 'iOS' in runtime for d in ds if 'Pro Max' in d['name']]
+          print(sorted(pro, key=lambda d: d['name'])[-1]['udid'])")
+          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100
+          xcrun simctl install "$UDID" "$(find "$RUNNER_TEMP/sim" -maxdepth 3 -name '*.app' | head -1)"
+          RAW="$RUNNER_TEMP/raw"; OUT="$RUNNER_TEMP/posters"; FONTS="$RUNNER_TEMP/fonts"; mkdir -p "$RAW" "$OUT" "$FONTS"
+          curl -sSL -o "$FONTS/Oswald.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf"
+          curl -sSL -o "$FONTS/Inter.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf"
+          touch "$RUNNER_TEMP/shots-start"
+          (cd "$RAW" && maestro --device "$UDID" test -e REVIEW_EMAIL="$REVIEW_EMAIL" -e REVIEW_PASSWORD="$REVIEW_PASSWORD" "$GITHUB_WORKSPACE/mobile/store/maestro/media.yaml")
+          find "$GITHUB_WORKSPACE" "$HOME/.maestro" -name 'raw-*.png' -newer "$RUNNER_TEMP/shots-start" -not -path "$RAW/*" -exec mv {} "$RAW/" \; 2>/dev/null || true
+          echo "raw screens: $(ls "$RAW" | wc -l | tr -d ' ')"
+          # Record the live matchup while the video flow runs.
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$RUNNER_TEMP/live.mov" & REC=$!
+          sleep 2
+          maestro --device "$UDID" test "$GITHUB_WORKSPACE/mobile/store/maestro/video.yaml" || true
+          sleep 1; kill -INT $REC; wait $REC || true
+          # App preview: 886x1920, 30 fps, H.264 with a silent stereo track, at most 30 s.
+          ffmpeg -loglevel error -y -i "$RUNNER_TEMP/live.mov" -f lavfi -i anullsrc=r=44100:cl=stereo -t 29 \
+            -vf "scale=886:1920,setsar=1,fps=30" -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 10M -c:a aac -b:a 128k -shortest "$RUNNER_TEMP/preview.mp4"
+          echo "video seconds: $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$RUNNER_TEMP/preview.mp4")"
+          python3 store/media/posters.py "$RAW" "$OUT" "$FONTS"
+          cp "$RAW/raw-home.png" "$OUT/03-home.png"; cp "$RAW/raw-my-team.png" "$OUT/04-my-team.png"
+          cp "$RAW/raw-league.png" "$OUT/05-league.png"; cp "$RAW/raw-gm.png" "$OUT/06-gm.png"
+          python3 store/media/asc_media.py "${{ inputs.media_version }}" "$OUT" "$RUNNER_TEMP/preview.mp4"
+
       - name: Upload the listing to App Store Connect
+        if: ${{ !inputs.media }}
         working-directory: mobile
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
