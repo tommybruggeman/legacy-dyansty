@@ -6,9 +6,13 @@ Kept free of Streamlit and network calls so it can be tested directly.
 - Teams are keyed by Sleeper roster id, never by display name.
 - Weekly rank and Top 5 follow services.standings_rules: highest score
   first, ties broken by name, and the top five scorers get a Top 5.
-- A weekly rank is only shown once a team has scored RANK_MIN_POINTS that
-  week (``ranked``), so nobody shows a rank before they have played
-  (Tommy, 2026-11-04). The rank still orders the games.
+- While a week is live, apply_projected_ranks re-ranks by projected final
+  (points so far + what the starters still to play are projected to score)
+  from the week's first kickoff (Tommy, 2026-11-29). A rank is ``locked``
+  once the team's starters are all done and no other team can realistically
+  cross its score; the app and website drop the "proj" mark then.
+- Without projections (older callers), a weekly rank is only shown once a
+  team has scored RANK_MIN_POINTS (Tommy, 2026-11-04).
 """
 
 from __future__ import annotations
@@ -100,6 +104,75 @@ def build_games(rows: list[dict], names: dict) -> list[dict]:
     return games
 
 
+# How far a team that's still playing could realistically climb or fall, for the rank lock.
+# Ceiling: twice what its starters still have projected, plus LOCK_PER_PLAYER for each starter
+# not done (a quiet projection can still turn into a long touchdown). Floor: a turnover or two.
+LOCK_REMAINING_MULT = 2.0
+LOCK_PER_PLAYER = 6.0
+LOCK_FLOOR_PER_PLAYER = 2.0
+
+
+def _bounds(team: dict, side: dict) -> tuple[float, float]:
+    left = int(side.get("left") or 0)
+    if left <= 0:
+        return team["score"], team["score"]
+    remaining = max(0.0, _as_number(side.get("projected")) - team["score"])
+    return (team["score"] - LOCK_FLOOR_PER_PLAYER * left,
+            team["score"] + LOCK_REMAINING_MULT * remaining + LOCK_PER_PLAYER * left)
+
+
+def apply_projected_ranks(games: list[dict], sides: dict, is_final: bool = False) -> None:
+    """Re-rank a week's games by projected final score (Tommy, 2026-11-29).
+
+    ``sides``: roster_id -> {"projected": live projected total, "left": starters
+    still to play or playing, "started": starters whose game has kicked off}.
+    Final weeks keep the score order and every rank is locked. Before the
+    week's first kickoff no rank shows. Then every team is ranked by projected
+    final, and a rank is ``locked`` when the team is done and every other team
+    is surely above it (floor over its score) or surely below (ceiling under it).
+    """
+
+    everyone = [team for game in games for team in game["teams"]]
+
+    if is_final:
+        for team in everyone:
+            team["ranked"] = True
+            team["locked"] = True
+        return
+
+    def side(team):
+        return sides.get(team["roster_id"]) or sides.get(str(team["roster_id"])) or {}
+
+    started = any(int(side(t).get("started") or 0) > 0 or t["score"] > 0 for t in everyone)
+
+    for team in everyone:
+        proj = side(team).get("projected")
+        team["proj_final"] = team["score"] if proj is None else max(_as_number(proj), team["score"])
+
+    ordered = sorted(everyone, key=lambda t: (-t["proj_final"], -t["score"], t["name"]))
+    bounds = {id(t): _bounds(t, side(t)) for t in everyone}
+
+    for rank, team in enumerate(ordered, start=1):
+        team["rank"] = rank
+        team["top5"] = started and rank <= TOP_FIVE_COUNT
+        team["ranked"] = started
+        low, high = bounds[id(team)]
+        done = low == high and int(side(team).get("left") or 0) == 0
+        team["locked"] = bool(started and done and all(
+            bounds[id(o)][0] > team["score"] or bounds[id(o)][1] < team["score"]
+            for o in everyone if o is not team
+        ))
+        del team["proj_final"]
+
+    for game in games:
+        first = game["teams"][0]
+        game["teams"].sort(key=lambda t: t["rank"])
+        if game["teams"][0] is not first and isinstance(game.get("win_chance"), (list, tuple)):
+            game["win_chance"] = list(reversed(game["win_chance"]))  # keep each chance with its team
+
+    games.sort(key=lambda g: g["teams"][0]["rank"])
+
+
 def week_summary(games: list[dict]) -> dict | None:
     """High score, the Top 5 cut line and the closest game, or None
     when nobody has scored yet."""
@@ -148,14 +221,21 @@ def _status_line(game: dict, is_final: bool) -> str:
 
 
 def _rank_html(team: dict) -> str:
-    """The weekly rank circle, blank until the team has RANK_MIN_POINTS."""
+    """The weekly rank circle: blank before it's ranked; outlined with a small
+    "proj" while the rank can still change; solid once it's locked or final."""
 
     if not team.get("ranked", True):
         return '<div class="mm-rank is-blank"></div>'
 
     rank_class = "mm-rank top5" if team["top5"] else "mm-rank"
 
-    return f'<div class="{rank_class}">{team["rank"]}</div>'
+    if team.get("locked", True):
+        return f'<div class="{rank_class}">{team["rank"]}</div>'
+
+    return (
+        f'<div class="mm-rank-wrap"><div class="{rank_class} is-proj">{team["rank"]}</div>'
+        '<span class="mm-rank-proj">proj</span></div>'
+    )
 
 
 def _team_row(team: dict, is_winner: bool, is_me: bool) -> str:

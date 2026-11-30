@@ -8,7 +8,7 @@ import pandas as pd
 from api import playoffs, sleeper
 from season_engine import SeasonResolver
 from services.app_context import _aggregate_standings, _standings_rank, as_number, STANDINGS_SORT
-from services.matchups_view import build_games, week_summary
+from services.matchups_view import apply_projected_ranks, build_games, week_summary
 from services.standings_rules import last_completed_week, score_week
 
 PLAYOFF_TEAMS = 4
@@ -202,6 +202,8 @@ def matchups(sleeper_id: str, names: dict[int, str], week: int, my_roster_id: in
     final = week <= last_scored_week(sleeper_id)
     rows = sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=86400 if final else LIVE_TTL) or []
     games = build_games(rows, names)
+    if final:  # every rank shows and is locked; live weeks are re-ranked by projection in api.main
+        apply_projected_ranks(games, {}, is_final=True)
     summary = week_summary(games)
     return {
         "week": week,
