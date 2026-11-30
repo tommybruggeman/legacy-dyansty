@@ -13,10 +13,11 @@ export type Picking = { kind: 'slot'; index: number } | { kind: 'bench'; player:
 
 // The gold slot chip next to each player on My Team. Tapping it opens the sheet; a lock shows once his game starts.
 // Without onPress it's a plain read-only tag (other teams, or lineups still set in Sleeper).
-export function SlotChip({ label, locked, bench, onPress }: { label: string; locked?: boolean; bench?: boolean; onPress?: () => void }) {
+// waiting: a starter who hasn't played yet gets an outlined gold chip instead of a solid one (Tommy, 2026-11-30).
+export function SlotChip({ label, locked, bench, waiting, onPress }: { label: string; locked?: boolean; bench?: boolean; waiting?: boolean; onPress?: () => void }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} hitSlop={6} style={[styles.chip, bench && styles.chipBench, locked && styles.chipLocked]}>
-      <Text style={[styles.chipText, bench && styles.chipTextBench, locked && styles.chipTextLocked]}>{locked ? '🔒' : label}</Text>
+    <Pressable onPress={onPress} disabled={!onPress} hitSlop={6} style={[styles.chip, bench && styles.chipBench, waiting && !bench && styles.chipWait, locked && styles.chipLocked]}>
+      <Text style={[styles.chipText, bench && styles.chipTextBench, waiting && !bench && styles.chipTextWait, locked && styles.chipTextLocked]}>{locked ? '🔒' : label}</Text>
     </Pressable>
   );
 }
@@ -166,6 +167,8 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, game, 
 const styles = StyleSheet.create({
   chip: { minWidth: 40, paddingHorizontal: 6, height: 28, borderRadius: 8, backgroundColor: colors.gold, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
   chipBench: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line },
+  chipWait: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.gold },
+  chipTextWait: { color: colors.gold },
   chipLocked: { backgroundColor: '#2A3A30' },
   chipText: { color: colors.bg, fontSize: 12, fontWeight: '900' },
   chipTextBench: { color: colors.muted },

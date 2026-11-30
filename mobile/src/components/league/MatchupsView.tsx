@@ -33,7 +33,7 @@ export function MatchupsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.week, data?.current_week]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="matchups" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

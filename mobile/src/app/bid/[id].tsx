@@ -20,7 +20,7 @@ export default function BidPage() {
   const [drop, setDrop] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="bid" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

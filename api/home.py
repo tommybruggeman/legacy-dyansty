@@ -53,6 +53,45 @@ def phase(today: date, league_status: str | None, week: int, playoff_start: int 
     return "draft_prep"
 
 
+EVENT_WEEK_DAYS = 7  # "Draft Week" / "Auction Week" cover the 7 days before the event
+EVENT_TZ = ZoneInfo("America/Denver")  # Settings saves the draft/auction start in league (Mountain) time
+ROUND_TITLES = {"Championship": "Championship", "Semifinal": "Semifinals", "Quarterfinal": "Quarterfinals"}
+
+
+def _event_day(value: str | None) -> date | None:
+    try:
+        return datetime.fromisoformat(str(value or "")[:16]).date() if value else None
+    except ValueError:
+        return None
+
+
+def page_title(phase_name: str, today: date, *, game_today: bool = False, playoff_label: str | None = None,
+               rookie_draft_at: str | None = None, fa_auction_at: str | None = None) -> str:
+    """Home's big page title, named for the stretch of the year (Tommy, 2026-11-29). The week lives on the card's
+    gold WK chip, so titles never repeat it. In season: Recap (Tuesday), Game Day on ANY day with an NFL game
+    (odd Wed/Fri/Sat games too), otherwise Pregame on Wednesday and Game Prep on the other days (Tommy, 2026-11-29). Playoffs: the round I'm in (Semifinals / Championship), else Playoffs; Tuesday is still Recap.
+    Offseason: Draft Week / Draft Night and Auction Week / Bidding Day around the dates set in Settings,
+    otherwise Offseason (until the June 30 rollover) and Draft Prep."""
+    if phase_name in ("decisions", "draft_prep"):
+        for at, week_title, day_title in ((rookie_draft_at, "Draft Week", "Draft Night"), (fa_auction_at, "Auction Week", "Bidding Day")):
+            day = _event_day(at)
+            if day == today:
+                return day_title
+            if day and 0 < (day - today).days <= EVENT_WEEK_DAYS:
+                return week_title
+        return "Offseason" if phase_name == "decisions" else "Draft Prep"
+    if phase_name == "recap" or (phase_name == "playoffs" and today.weekday() == 1):
+        return "Recap"
+    if phase_name == "playoffs":
+        return ROUND_TITLES.get(str(playoff_label or ""), "Playoffs")
+    return "Game Day" if game_today else "Pregame" if today.weekday() == 2 else "Game Prep"
+
+
+def game_today(kickoff_times: Iterable[datetime], today: date) -> bool:
+    """Any NFL kickoff on Home's calendar day (Pacific, same clock as the phase)."""
+    return any(k.astimezone(HOME_TZ).date() == today for k in kickoff_times)
+
+
 def schedule_week(gamedays: dict[int, str], today: date) -> int | None:
     """The NFL week Home shows, from our own schedule: the first week whose last game
     day is today or later. Monday night's week holds until that day is over, then
@@ -510,13 +549,39 @@ def team_live(rows: list[dict[str, Any]], info: dict[str, dict[str, Any]], start
 TOP_FIVE = 5
 
 
-def top5_line(live: dict[int, dict[str, Any]], final: bool = False, places: int = TOP_FIVE) -> dict[str, Any] | None:
-    """The score it takes to finish top 5 this week: the 5th-best projected final (the 5th-best score once final)."""
+def top5_line(live: dict[int, dict[str, Any]], final: bool = False, places: int = TOP_FIVE,
+              my_roster_id: int | None = None) -> dict[str, Any] | None:
+    """The score it takes to finish top 5 this week: the 5th-best projected final (the 5th-best score once final).
+    With my roster: my score now, projected final and % chance to finish top 5 (top5_odds), for Home's top-5 track."""
     if len(live) < places:
         return None
     key = "score" if final else "projected"
     finals = sorted((t[key] for t in live.values()), reverse=True)
-    return {"line": round(finals[places - 1], 1), "final": final}
+    out: dict[str, Any] = {"line": round(finals[places - 1], 1), "final": final}
+    mine = live.get(my_roster_id) if my_roster_id is not None else None
+    if mine:
+        out.update(score=round(mine["score"], 1), projected=round(mine["projected"], 1),
+                   chance=top5_odds(live, places).get(my_roster_id))
+    return out
+
+
+def top5_odds(live: dict[int, dict[str, Any]], places: int = TOP_FIVE, sims: int = 2000) -> dict[int, float]:
+    """Each team's % chance to finish in the week's top `places`, simulated the same way as last_odds
+    (score now + a normal draw of what its unfinished starters still score). Ties go to the team (a shared
+    5th place still earns the point). Free; seeded so it doesn't flicker."""
+    if not live:
+        return {}
+    rng = random.Random(11)
+    ids = list(live)
+    hits = dict.fromkeys(ids, 0)
+    for _ in range(sims):
+        finals = {rid: live[rid]["score"] + (max(0.0, live[rid]["rest"] + rng.gauss(0.0, 1.0) * live[rid].get("sd", 0.0))
+                                             if live[rid].get("left") else 0.0) for rid in ids}
+        cut = sorted(finals.values(), reverse=True)[places - 1] if len(ids) >= places else -1.0
+        for rid in ids:
+            if finals[rid] >= cut:
+                hits[rid] += 1
+    return {rid: round(100.0 * hits[rid] / sims) for rid in ids}
 
 
 def scoreboard(games: list[dict[str, Any]], live: dict[int, dict[str, Any]], my_roster_id: int | None,

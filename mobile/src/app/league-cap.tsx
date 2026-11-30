@@ -14,7 +14,7 @@ export default function LeagueCap() {
   const { data, error, loading, reload } = useApi<TeamList>('/teams');
   const [sortBy, setSortBy] = useState(0);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="cap by year" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

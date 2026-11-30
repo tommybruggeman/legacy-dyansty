@@ -8,7 +8,7 @@ import { colors } from '../lib/theme';
 // The league's rules for everyone to read: the same settings that drive cap math, scoring and the GM.
 export default function LeagueRules() {
   const { data, error, loading, reload } = useApi<RulesView>('/league/rules');
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="league rules" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
   return (

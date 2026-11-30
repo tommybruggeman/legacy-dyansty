@@ -12,6 +12,7 @@ import { type LeagueOwner, type LeaguePlayer, type LeaguePlayers, useApi } from 
 import { nameMatches } from '../lib/players';
 import { track } from '../lib/telemetry';
 import { colors } from '../lib/theme';
+import { playerPath } from '../lib/playerPath';
 
 export { ScreenError as ErrorBoundary } from '../components/ScreenState';
 
@@ -56,7 +57,7 @@ export default function Search() {
     setRecent(next);
     AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => undefined);
     Keyboard.dismiss();
-    router.push(item.kind === 'player' ? `/player/${item.id}` : `/team/${item.id}`);
+    router.push(item.kind === 'player' ? playerPath(item.id, item.label) : `/team/${item.id}`);
   };
   const seeAll = () => {
     router.back();
@@ -81,7 +82,7 @@ export default function Search() {
           <Text style={ui.link}>Cancel</Text>
         </Pressable>
       </View>
-      {loading && !data ? <Loading /> : error && !data ? <ErrorState message={error} onRetry={reload} /> : (
+      {loading && !data ? <Loading label="players" /> : error && !data ? <ErrorState message={error} onRetry={reload} /> : (
         <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
           {!needle ? (
             recent.length ? (

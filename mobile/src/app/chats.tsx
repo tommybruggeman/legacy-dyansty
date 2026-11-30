@@ -16,7 +16,7 @@ const when = (iso: string | null) => {
 export default function Chats() {
   const { data, error, loading, reload } = useApi<Conversations>('/front-office/conversations');
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="chats" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

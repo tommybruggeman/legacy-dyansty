@@ -249,3 +249,46 @@ def test_top_projected_keeps_five_per_position_best_first():
     assert [r["player_id"] for r in rows] == ["q", "r0", "r1", "new", "r2", "r3"]   # out skipped, 5 RBs kept
     assert rows[0]["is_mine"] and rows[0]["last"] == 30.2 and rows[0]["avg"] == 21.0
     assert rows[3]["avg"] is None and rows[3]["owner"] is None
+
+
+def test_page_title_by_phase():
+    from datetime import date as _d, datetime as _dt, timezone as _tz
+    sun, tue, wed = _d(2026, 11, 29), _d(2026, 12, 1), _d(2026, 12, 2)
+    assert home.page_title("recap", tue) == "Recap"
+    assert home.page_title("game_day", wed) == "Pregame"
+    assert home.page_title("game_day", wed, game_today=True) == "Game Day"
+    assert home.page_title("game_day", _d(2026, 12, 4)) == "Game Prep"  # Friday
+    assert home.page_title("game_day", _d(2026, 12, 5), game_today=True) == "Game Day"  # a Saturday game
+    assert home.page_title("game_day", sun, game_today=True) == "Game Day"
+    assert home.page_title("playoffs", _d(2026, 12, 20), playoff_label="Semifinal") == "Semifinals"
+    assert home.page_title("playoffs", _d(2026, 12, 27), playoff_label="Championship") == "Championship"
+    assert home.page_title("playoffs", _d(2026, 12, 20), playoff_label="7th place") == "Playoffs"
+    assert home.page_title("playoffs", _d(2026, 12, 22), playoff_label="Championship") == "Recap"
+    assert home.page_title("decisions", _d(2027, 2, 1)) == "Offseason"
+    assert home.page_title("draft_prep", _d(2027, 7, 10)) == "Draft Prep"
+    kick = _dt(2026, 11, 29, 18, 0, tzinfo=_tz.utc)
+    assert home.game_today([kick], sun) and not home.game_today([kick], wed)
+
+
+def test_page_title_draft_and_auction():
+    from datetime import date as _d
+    draft, auction = "2027-07-24T19:00", "2027-08-01T18:00"
+    t = lambda day: home.page_title("draft_prep", day, rookie_draft_at=draft, fa_auction_at=auction)
+    assert t(_d(2027, 7, 16)) == "Draft Prep"
+    assert t(_d(2027, 7, 17)) == "Draft Week"
+    assert t(_d(2027, 7, 24)) == "Draft Night"
+    assert t(_d(2027, 7, 25)) == "Auction Week"
+    assert t(_d(2027, 8, 1)) == "Bidding Day"
+    assert t(_d(2027, 8, 2)) == "Draft Prep"
+    assert home.page_title("draft_prep", _d(2027, 7, 24), rookie_draft_at="bad") == "Draft Prep"
+
+
+def test_top5_line_carries_my_chance():
+    live = {r: {"score": 100.0 - 10 * r, "left": 0, "rest": 0.0, "sd": 0.0, "projected": 100.0 - 10 * r, "playing": 0} for r in range(1, 11)}
+    live[7] = {"score": 30.0, "left": 3, "rest": 30.0, "sd": 12.0, "projected": 60.0, "playing": 1}  # 5th place is 50
+    out = home.top5_line(live, my_roster_id=7)
+    assert out["line"] == 60.0 and out["score"] == 30.0 and out["projected"] == 60.0
+    assert 50 < out["chance"] < 100
+    assert home.top5_line(live, my_roster_id=1)["chance"] == 100
+    assert home.top5_line(live, my_roster_id=10)["chance"] == 0
+    assert "chance" not in home.top5_line(live)

@@ -9,11 +9,12 @@ import { ProspectCard } from '../../components/home/ProspectCard';
 import { GameDayBottom, Scoreboard } from '../../components/home/GameDayBottom';
 import { Avatar, Headshot, type Ring } from '../../components/Pictures';
 import { ErrorState, Loading } from '../../components/ScreenState';
-import { Bar, Card, Pill, Screen, firstName, money, teamLabel, ordinal, record, ui } from '../../components/ui';
+import { Card, Pill, Screen, firstName, money, teamLabel, ordinal, record, ui } from '../../components/ui';
 import { type BoxScore, type ByeSide, type HomeData, type HomeSide, type LivePlayer, type HomePlayoffGame, type PlayoffSide, type RaceRow, type RookieDeal, type TableRow, apiSend, LIVE_POLL_MS, prefetch, useApi } from '../../lib/api';
 import { syncLiveActivity } from '../../lib/liveActivity';
 import { askForAlertsOnHome } from '../../lib/push';
 import { colors } from '../../lib/theme';
+import { playerPath } from '../../lib/playerPath';
 
 // Home changes with the calendar: last week's recap (Tuesday), a preview
 // before kickoff, live scores on game days and Monday night's "still to
@@ -63,14 +64,12 @@ export default function Home() {
     seen.current = true;
   }, [refresh]));
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="Legacy" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 
-  // The day still picks which Home shows (recap, game day...), it just isn't printed.
-  const heading = data.phase === 'decisions' || data.phase === 'draft_prep'
-    ? `${data.season + (data.phase === 'draft_prep' ? 0 : 1)} offseason`
-    : data.phase === 'playoffs' ? `Playoffs · Week ${data.week}` : `Week ${data.week}`;
+  // The server names the stretch of the year (Tommy, 2026-11-29); the week sits on the matchup card's WK chip.
+  const heading = data.title || ({ decisions: 'Offseason', draft_prep: 'Draft Prep', recap: 'Recap', playoffs: 'Playoffs' } as Record<string, string>)[data.phase] || 'Game Day';
 
   return (
     <Screen loading={loading}>
@@ -97,10 +96,15 @@ const initials = (name: string) => name.split(' ').map((w) => w[0]).join('').sli
 
 // ---- pieces ----------------------------------------------------------------
 
-function Eyebrow({ children, right }: { children: string; right?: ReactNode }) {
+// chip: the game week as a small solid gold tag in front of the title ("WK 12 · VS CHASEN" read weird under the
+// page's own title, Tommy 2026-11-29).
+function Eyebrow({ children, right, chip }: { children: string; right?: ReactNode; chip?: string }) {
   return (
     <View style={styles.between}>
-      <Text style={styles.cardEyebrow}>{children}</Text>
+      <View style={styles.eyebrowLeft}>
+        {chip ? <View style={styles.weekChip}><Text style={styles.weekChipText}>{chip}</Text></View> : null}
+        <Text style={styles.cardEyebrow} numberOfLines={1}>{children}</Text>
+      </View>
       {typeof right === 'string' ? <Text style={styles.dimSmall}>{right}</Text> : right ?? null}
     </View>
   );
@@ -139,10 +143,33 @@ function SplitOdds({ odds }: { odds: [number, number] }) {
   );
 }
 
+// The top-5 track (Tommy picked A2, 2026-11-29): the bar is my race to the top-5 standings point. Solid gold = scored,
+// faint gold = what my unfinished starters still project, white tick = the projected top-5 line; "Line N" sits
+// under the tick and my % chance to finish top 5 is centered below (Tommy picked option 1, 2026-11-29). Shown from my first kickoff until the week is final.
+type Top5 = NonNullable<HomeData['top5_line']>;
+function Top5Track({ t, score, projected }: { t: Top5; score: number; projected?: number }) {
+  const proj = Math.max(score, projected ?? t.projected ?? score);
+  const max = Math.max(t.line, proj, 1) * 1.1;
+  const pct = (n: number) => `${Math.max(0, Math.min(100, (n / max) * 100))}%` as const;
+  return (
+    <View style={styles.track}>
+      <View style={styles.trackBar}>
+        <View style={[styles.trackProj, { width: pct(proj) }]} />
+        <View style={[styles.trackNow, { width: pct(score) }]} />
+        <View style={[styles.trackTick, { left: pct(t.line) }]} />
+      </View>
+      <View style={styles.trackNums}>
+        <Text style={[styles.trackLine, { right: `${Math.max(0, 100 - (t.line / max) * 100 - 4)}%` }]}>{`Line ${t.line.toFixed(1)}`}</Text>
+      </View>
+      {t.chance != null ? <Text style={styles.trackChance}>Top-5 chance <Text style={ui.gold}>{`${t.chance}%`}</Text></Text> : null}
+    </View>
+  );
+}
+
 // final: the matchup is over, so a gold WINNER tag sits under the winning score (the losing score is already dimmed).
-function Hero({ title, pill, me, them, week, matchupId, meLabel, themLabel, badges, showScores = true, proj, odds, final = false, vsSub, note }: {
-  title: string; pill?: ReactNode; me: HomeSide; them?: HomeSide | null; week: number; matchupId?: number;
-  meLabel?: string; themLabel?: string; badges: Badge[]; showScores?: boolean; proj?: [number, number] | null;
+function Hero({ title, chip, pill, me, them, week, matchupId, meLabel, themLabel, badges, top5, showScores = true, proj, odds, final = false, vsSub, note }: {
+  title: string; chip?: string; pill?: ReactNode; me: HomeSide; them?: HomeSide | null; week: number; matchupId?: number;
+  meLabel?: string; themLabel?: string; badges: Badge[]; top5?: Top5 | null; showScores?: boolean; proj?: [number, number] | null;
   odds?: [number, number] | null; final?: boolean; vsSub?: string | null; note?: string | null;
 }) {
   const total = me.score + (them?.score ?? 0);
@@ -161,7 +188,7 @@ function Hero({ title, pill, me, them, week, matchupId, meLabel, themLabel, badg
   return (
     <Pressable onPress={open}>
       <Card gold>
-        <Eyebrow right={pill}>{title}</Eyebrow>
+        <Eyebrow right={pill} chip={chip}>{title}</Eyebrow>
         <View style={styles.vs}>
           <Side s={me} label={meLabel ?? 'You'} lead={!total || ahead} projected={proj?.[0]} />
           <View style={styles.vsMid}>
@@ -171,7 +198,7 @@ function Hero({ title, pill, me, them, week, matchupId, meLabel, themLabel, badg
           </View>
           <Side s={them} label={themLabel ?? (them ? firstName(them.name ?? '') : 'Bye')} lead={!total || !ahead} projected={them ? proj?.[1] : undefined} />
         </View>
-        <View style={styles.bar}><Bar fraction={total ? me.score / total : 0.5} /></View>
+        {top5 ? <Top5Track t={top5} score={me.score} projected={proj?.[0]} /> : null}
         {badges.length ? <Badges items={badges} /> : null}
         {note ? <Text style={styles.heroNote}>{note}</Text> : null}
       </Card>
@@ -209,6 +236,7 @@ function LiveHero({ data, title, pill, done }: { data: HomeData; title: string; 
   return (
     <Hero
       title={title}
+      chip={`WK ${data.week}`}
       pill={pill ?? <LivePill data={data} />}
       me={me}
       them={g.them}
@@ -217,7 +245,8 @@ function LiveHero({ data, title, pill, done }: { data: HomeData; title: string; 
       proj={proj}
       odds={odds}
       final={final}
-      badges={line && !final ? [[line.line.toFixed(1), 'PROJ. TOP-5 LINE']] : []}
+      badges={[]}
+      top5={line && !final && !line.final ? line : null}
     />
   );
 }
@@ -235,7 +264,7 @@ function PlayerHeads({ title, right, players, showPoints = true, sub }: {
       <Eyebrow right={right}>{title}</Eyebrow>
       <View style={styles.heads}>
         {players.map((p, i) => (
-          <Pressable key={`${p.player_id}-${i}`} style={styles.head} onPress={p.player_id ? () => router.push(`/player/${p.player_id}`) : undefined}>
+          <Pressable key={`${p.player_id}-${i}`} style={styles.head} onPress={p.player_id ? () => router.push(playerPath(p.player_id!, p.name)) : undefined}>
             <Headshot playerId={p.player_id} pos={p.pos} team={p.team} ring={showPoints ? ring(p) : 'gold'} />
             <Text style={styles.headName} numberOfLines={1}>{shortName(p.name)}</Text>
             {showPoints ? <Text style={styles.headPts}>{p.status === 'waiting' ? '—' : pts(p.points)}</Text> : null}
@@ -354,7 +383,7 @@ function UpNext({ them, week, series }: { them: HomeSide; week: number; series?:
   return (
     <Pressable onPress={them.team_id ? () => router.push(`/team/${them.team_id}`) : undefined}>
       <Card>
-        <Eyebrow>{`UP NEXT · WEEK ${week}`}</Eyebrow>
+        <Eyebrow chip={`WK ${week}`}>UP NEXT</Eyebrow>
         <View style={styles.upNext}>
           <Avatar uri={them.avatar} name={them.name} size={40} />
           <View style={ui.flex}>
@@ -407,7 +436,8 @@ function RecapHero({ data }: { data: HomeData }) {
   const won = game.me.score > (game.them?.score ?? 0);
   return (
     <Hero
-      title={`WEEK ${r.week} FINAL${game.them ? ` · VS ${firstName(game.them.name ?? '').toUpperCase()}` : ''}`}
+      title={game.them ? `VS ${firstName(game.them.name ?? '').toUpperCase()}` : 'BYE'}
+      chip={`WK ${r.week}`}
       pill={<Pill label={won ? 'WIN' : game.me.score === game.them?.score ? 'TIE' : 'LOSS'} tone={won ? 'live' : 'out'} />}
       me={game.me}
       them={game.them}
@@ -423,7 +453,7 @@ function GameDay({ data }: { data: HomeData }) {
   if (!g?.me) {
     return (
       <>
-        <Card gold><Eyebrow>{`WEEK ${data.week}`}</Eyebrow><Text style={[ui.sub, styles.gap]}>No game this week.</Text></Card>
+        <Card gold><Eyebrow chip={`WK ${data.week}`}>NO GAME</Eyebrow><Text style={[ui.sub, styles.gap]}>No game this week.</Text></Card>
         <AskBar placeholder="Ask your GM…" />
         {data.bottom ? <GameDayBottom bottom={data.bottom} week={data.week} />
           : data.standings?.length ? <Standings rows={data.standings} playoffTeams={data.playoff_teams} /> : null}
@@ -433,7 +463,7 @@ function GameDay({ data }: { data: HomeData }) {
   const mine = data.players?.me ?? [];
   const theirs = data.players?.them ?? [];
   const started = g.me.score > 0 || (g.them?.score ?? 0) > 0 || mine.some((p) => p.status !== 'waiting' && p.status !== 'empty' && p.status !== 'bye');
-  const title = `WEEK ${data.week}${g.them ? ` · VS ${firstName(g.them.name ?? '').toUpperCase()}` : ''}`;
+  const title = g.them ? `VS ${firstName(g.them.name ?? '').toUpperCase()}` : 'BYE';
 
   if (!started) {
     const first = mine.filter((p) => p.kickoff).sort((a, b) => (a.kickoff! < b.kickoff! ? -1 : 1));
@@ -493,6 +523,7 @@ function PreGameHero({ data, title }: { data: HomeData; title: string }) {
   return (
     <Hero
       title={title}
+      chip={`WK ${data.week}`}
       me={g.me!}
       them={g.them}
       week={data.week}
@@ -600,11 +631,12 @@ function PlayoffHeroCard({ data, pg, box, carry }: { data: HomeData; pg: HomePla
   const me = asSide(pg.me, score?.[0]);
   const badges: Badge[] = pre
     ? [[pts(me.score), 'YOU'], [line && !line.final ? line.line.toFixed(1) : '—', 'PROJ TOP 5'], [pg.them ? pts(asSide(pg.them, score?.[1]).score) : '—', them ? them.toUpperCase() : 'BYE']]
-    : !final && line && !line.final ? [[line.line.toFixed(1), 'PROJ. TOP-5 LINE']] : [];
+    : [];
   const note = pg.legs > 1 ? (final ? 'Final · round total, both weeks' : `Week ${pg.leg} of ${pg.legs} · round total`) : null;
   return (
     <Hero
-      title={`WEEK ${data.week}${them ? ` · VS ${them.toUpperCase()}` : ''}`}
+      title={them ? `VS ${them.toUpperCase()}` : 'BYE'}
+      chip={`WK ${data.week}`}
       pill={<LivePill data={data} />}
       me={me}
       them={pg.them ? asSide(pg.them, score?.[1]) : null}
@@ -616,6 +648,7 @@ function PlayoffHeroCard({ data, pg, box, carry }: { data: HomeData; pg: HomePla
       odds={odds}
       final={final}
       badges={badges}
+      top5={!pre && !final && !carry && line && !line.final ? line : null}
       note={note}
     />
   );
@@ -649,7 +682,8 @@ function PlayoffRecapCard({ data, pg, week, weekScore, rank, box }: {
     : [[ordinal(rank), 'HIGH SCORE'], [vsProj, 'VS PROJ'], [nextLabel(data.playoff_game?.label), 'UP NEXT']];
   return (
     <Hero
-      title={`WEEK ${week}${midRound ? '' : ' FINAL'}${them ? ` · VS ${them.toUpperCase()}` : ''}`}
+      title={them ? `VS ${them.toUpperCase()}` : 'BYE'}
+      chip={`WK ${week}`}
       pill={pill}
       me={asSide(pg.me)}
       them={pg.them ? asSide(pg.them) : null}
@@ -679,7 +713,7 @@ function ByeHero({ data }: { data: HomeData }) {
     : b.feeder?.names.length === 2 ? `Week ${b.next_week}: you play the ${b.feeder.names.map(firstName).join('–')} ${b.feeder.kind === 'w' ? 'winner' : 'loser'}` : '') : '';
   return (
     <Card gold>
-      <Eyebrow right={<LivePill data={data} />}>{`BYE WEEK · WITH ${them.toUpperCase()}`}</Eyebrow>
+      <Eyebrow right={<LivePill data={data} />} chip={`WK ${data.week}`}>{`BYE · WITH ${them.toUpperCase()}`}</Eyebrow>
       <View style={styles.vs}>
         {side(b.me, 'You')}
         <View style={styles.vsMid}>
@@ -930,6 +964,9 @@ const styles = StyleSheet.create({
   meText: { color: colors.gold, fontWeight: '800', fontSize: 13 },
   between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cardEyebrow: { color: colors.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, flexShrink: 1 },
+  eyebrowLeft: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
+  weekChip: { backgroundColor: colors.gold, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, marginRight: 8 },
+  weekChipText: { color: colors.bg, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   dimSmall: { color: colors.muted, fontSize: 12 },
   dim: { color: colors.muted },
   gap: { marginTop: 8 },
@@ -950,7 +987,14 @@ const styles = StyleSheet.create({
   proj: { color: colors.muted, fontSize: 12, marginTop: -4 },
   winner: { color: colors.gold, fontSize: 10, fontWeight: '800', letterSpacing: 1.4, marginTop: -2 },
   hidden: { opacity: 0 },
-  bar: { marginTop: 12 },
+  track: { marginTop: 14 },
+  trackBar: { height: 10, borderRadius: 5, backgroundColor: colors.card, overflow: 'visible' },
+  trackProj: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 5, backgroundColor: '#5C4A2A' },
+  trackNow: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 5, backgroundColor: colors.gold },
+  trackTick: { position: 'absolute', top: -5, width: 3, height: 20, marginLeft: -1.5, borderRadius: 2, backgroundColor: colors.text },
+  trackNums: { height: 16, marginTop: 6 },
+  trackLine: { position: 'absolute', top: 0, textAlign: 'right', color: colors.text, fontSize: 12, fontWeight: '700' },
+  trackChance: { color: colors.text, fontSize: 14, fontWeight: '800', textAlign: 'center', marginTop: 4 },
   badges: { flexDirection: 'row', gap: 8, marginTop: 12 },
   byeTag: { marginTop: 8, fontSize: 9.5, fontWeight: '800', letterSpacing: 1, color: colors.gold, borderWidth: 1, borderColor: 'rgba(200,155,74,0.5)', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, overflow: 'hidden' },
   champ: { alignItems: 'center', paddingVertical: 18, overflow: 'hidden' },

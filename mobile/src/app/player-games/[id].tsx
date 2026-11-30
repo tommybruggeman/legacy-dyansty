@@ -23,7 +23,7 @@ export default function PlayerGames() {
   const { data, error, loading, reload } = useApi<PlayerPage>(`/players/${id}`, live ? LIVE_REFRESH_MS : 0);
   useEffect(() => setLive(!!data?.live), [data]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="game log" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

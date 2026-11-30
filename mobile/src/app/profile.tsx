@@ -24,7 +24,7 @@ export default function Profile() {
     if (data && !form) setForm(data.profile);
   }, [data, form]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="profile" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data || !form) return null;
 

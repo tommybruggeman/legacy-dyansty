@@ -45,6 +45,10 @@ class LeagueAISettings:
     playoff_week_start: int = 15
     playoff_round_weeks: int = 2
     loser_bracket: bool = True
+    # Offseason event start times, league time (America/Denver), "YYYY-MM-DDTHH:MM"; empty = not set yet.
+    # Home turns into Draft Week / Draft Night and Auction Week / Bidding Day around them (Tommy, 2026-11-29).
+    rookie_draft_at: str = ""
+    fa_auction_at: str = ""
     standings_tiebreaker: str = "season points for"
     trade_deadline: str = ""
     house_rules: str = ""
@@ -93,7 +97,8 @@ def load_settings(client: Any, league_id: str) -> LeagueAISettings:
 
 
 # Added after the table was made (sql/playoff-settings.sql); saving still works before that SQL has run.
-NEWER_COLUMNS = ("playoff_week_start", "playoff_round_weeks", "loser_bracket")
+# rookie_draft_at / fa_auction_at: sql/offseason-dates.sql.
+NEWER_COLUMNS = ("playoff_week_start", "playoff_round_weeks", "loser_bracket", "rookie_draft_at", "fa_auction_at")
 
 
 def save_settings(client: Any, settings: LeagueAISettings) -> None:

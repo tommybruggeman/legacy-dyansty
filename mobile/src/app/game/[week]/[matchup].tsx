@@ -10,6 +10,7 @@ import { Back, Screen, firstName, teamLabel } from '../../../components/ui';
 import { type BoxPlayer, type BoxScore, LIVE_POLL_MS, useApi } from '../../../lib/api';
 import { teamColors } from '../../../lib/nflColors';
 import { colors } from '../../../lib/theme';
+import { playerPath } from '../../../lib/playerPath';
 
 export { ScreenError as ErrorBoundary } from '../../../components/ScreenState';
 
@@ -36,7 +37,7 @@ export default function Game() {
   const { data, error, loading, reload } = useApi<BoxScore>(`/matchups/${week}/${matchup}`, live ? LIVE_REFRESH_MS : 0);
   useEffect(() => { if (data) setLive(!data.is_final); }, [data]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="matchup" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 
@@ -154,15 +155,18 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
     <View style={[styles.half, right && styles.halfRight, bench && styles.halfBench, lift, !first && styles.divider, right ? { borderRightWidth: 4, borderRightColor: edge ?? 'transparent' } : { borderLeftWidth: 4, borderLeftColor: edge ?? 'transparent' }]}>
       {tint ? <LinearGradient colors={tint as [string, string]} start={{ x: right ? 1 : 0, y: 0 }} end={{ x: right ? 0.2 : 0.8, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[styles.info, right && styles.infoRight, held && styles.heldDim]}>
-        <Pressable onPress={() => router.push(`/player/${p.player_id}`)} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
+        <Pressable onPress={() => router.push(playerPath(p.player_id, p.name))} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
           {/* Whole name, shrunk to fit beside its tags instead of cut off with "..." (Tommy, 2026-11-30) */}
           <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{shortName(p.name)}</Text>
           {p.team ? <TeamChip team={p.team} /> : null}
+        </Pressable>
+        {/* Line 2 starts with the injury / IR / taxi tags, then the game (Tommy, 2026-11-30: leaves the name line to name + team so long names fit) */}
+        <View style={[styles.statRow, right && styles.statRowRight]}>
           {held ? <View style={[styles.heldTag, held === 'ir' && styles.heldTagIr]}><Text style={[styles.heldTagText, held === 'ir' && styles.irText]}>{held === 'ir' ? 'IR' : 'T'}</Text></View> : null}
           {hurt && !(held === 'ir' && hurt === 'IR') ? <View style={[styles.heldTag, styles.heldTagIr]}><Text style={[styles.heldTagText, styles.irText]}>{hurt}</Text></View> : null}
-        </Pressable>
-        <GameText p={p} right={right} />
-        <Text style={[styles.stats, align]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+          <GameText p={p} right={right} inRow />
+        </View>
+        <Text style={[styles.stats, align]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
           {line.length
             ? line.map((x, i) => (
                 <Text key={i} style={x.tone === 'good' ? styles.good : x.tone === 'bad' ? styles.bad : undefined}>{i ? ', ' : ''}{x.text}</Text>
@@ -178,25 +182,25 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
   );
 }
 
-const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS' };
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'O', ir: 'IR', pup: 'P', sus: 'S' };
 
 // ESPN style: "@MIN 13-6 10:19 4th" live, "@BAL 33-10 Final" after, "@BAL Sun 11:00 AM" before, or BYE.
 // "@" is an away game; a home game is just the opponent.
-function GameText({ p, right }: { p: BoxPlayer; right?: boolean }) {
+function GameText({ p, right, inRow }: { p: BoxPlayer; right?: boolean; inRow?: boolean }) {
   const g = p.game;
-  const al = right ? styles.textRight : null;
+  const al = [right ? styles.textRight : null, inRow ? styles.statsIn : null];
   if (p.status === 'bye') return <Text style={[styles.game, al]}>BYE</Text>;
   const opp = g ? `${g.home ? '' : '@'}${g.opp}` : '';
   if (g && (p.status === 'playing' || g.state === 'in')) {
     return (
-      <Text style={[styles.game, al]} numberOfLines={1}>{opp} {g.score}-{g.opp_score} <Text style={styles.liveTag}> LIVE </Text> <Text style={styles.clock}>{liveClock(g)}</Text></Text>
+      <Text style={[styles.game, al]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{opp} {g.score}-{g.opp_score} <Text style={styles.liveTag}> LIVE </Text> <Text style={styles.clock}>{liveClock(g)}</Text></Text>
     );
   }
   if (g && (p.status === 'final' || g.state === 'post')) {
-    return <Text style={[styles.game, al]} numberOfLines={1}>{opp} {g.score}-{g.opp_score} Final</Text>;
+    return <Text style={[styles.game, al]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{opp} {g.score}-{g.opp_score} Final</Text>;
   }
   if (p.status === 'final') return <Text style={[styles.game, al]}>{p.rank ?? 'Final'}</Text>;
-  return <Text style={[styles.game, al]} numberOfLines={1}>{[opp, p.kickoff ? kickoffText(p.kickoff) : null].filter(Boolean).join(' ')}</Text>;
+  return <Text style={[styles.game, al]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{[opp, p.kickoff ? kickoffText(p.kickoff) : null].filter(Boolean).join(' ')}</Text>;
 }
 
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th'];
@@ -265,7 +269,7 @@ function Breakdown({ player, onClose }: { player: BoxPlayer | null; onClose: () 
             )}
             {player.proj != null ? <Text style={styles.bEmpty}>Projected {player.proj.toFixed(1)} before kickoff{player.rank ? ` · ${player.rank} this week` : ''}</Text> : null}
             <View style={styles.sheetActions}>
-              <Pressable onPress={() => { onClose(); router.push(`/player/${player.player_id}`); }} hitSlop={6}>
+              <Pressable onPress={() => { onClose(); router.push(playerPath(player.player_id, player.name)); }} hitSlop={6}>
                 <Text style={styles.sheetLink}>Player page ›</Text>
               </Pressable>
               <Pressable onPress={onClose} hitSlop={6}>
@@ -295,12 +299,12 @@ const styles = StyleSheet.create({
   oddsFill: { height: 6, backgroundColor: colors.live },
   oddsLabel: { color: colors.muted, fontSize: 10, fontWeight: '800' },
   banner: { color: colors.gold, fontSize: 12, fontWeight: '700', backgroundColor: '#122B20', borderRadius: 10, overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 8, marginBottom: 10 },
-  table: { borderRadius: 14, overflow: 'hidden', backgroundColor: colors.card, marginHorizontal: -10 },
+  table: { borderRadius: 14, overflow: 'hidden', backgroundColor: colors.card, marginHorizontal: -14 },
   section: { color: colors.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, marginBottom: 6 },
   sectionBench: { color: colors.muted, marginTop: 16 },
   row: { flexDirection: 'row', alignItems: 'stretch' },
-  half: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.card, paddingLeft: 10, paddingRight: 6, paddingVertical: 9, overflow: 'hidden' },
-  halfRight: { flexDirection: 'row-reverse', paddingLeft: 6, paddingRight: 10 },
+  half: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.card, paddingLeft: 6, paddingRight: 4, paddingVertical: 9, overflow: 'hidden' },
+  halfRight: { flexDirection: 'row-reverse', paddingLeft: 4, paddingRight: 6 },
   info: { flex: 1, minWidth: 0 },
   infoRight: { alignItems: 'flex-end' },
   nameWrapRight: { flexDirection: 'row-reverse' },
@@ -310,19 +314,19 @@ const styles = StyleSheet.create({
   divider: { borderTopWidth: 1, borderTopColor: '#1F3F31' },
   halfBench: { backgroundColor: '#0E2119' },
   empty: { color: colors.muted, fontSize: 13 },
-  slot: { width: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
+  slot: { width: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
   slotText: { color: '#8E8676', fontSize: 10, fontWeight: '800' },
   nameWrap: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
   name: { color: colors.text, fontSize: 14, fontWeight: '800', flexShrink: 1 },
-  teamChip: { flexShrink: 0, borderWidth: 1.5, borderRadius: 7, paddingHorizontal: 4, paddingVertical: 0.5 },
-  teamChipText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.3 },
+  teamChip: { flexShrink: 0, borderWidth: 1, borderRadius: 6, paddingHorizontal: 3, paddingVertical: 0 },
+  teamChipText: { color: '#FFFFFF', fontSize: 7.5, fontWeight: '900', letterSpacing: 0.3 },
   points: { color: colors.text, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
   pointsBench: { color: '#C9C2B2' },
   pointsLose: { color: colors.muted },
   heldDim: { opacity: 0.62 },
-  heldTag: { flexShrink: 0, borderWidth: 1, borderColor: colors.gold, backgroundColor: '#3A3018', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 0.5 },
+  heldTag: { flexShrink: 0, minWidth: 13, alignItems: 'center', borderWidth: 1, borderColor: colors.gold, backgroundColor: '#3A3018', borderRadius: 4, paddingHorizontal: 3, paddingVertical: 0 },
   heldTagIr: { borderColor: '#E05555', backgroundColor: '#3A1A1A' },
-  heldTagText: { color: '#E2BC5B', fontSize: 8.5, fontWeight: '900' },
+  heldTagText: { color: '#E2BC5B', fontSize: 7.5, fontWeight: '900' },
   irText: { color: '#EF7A7A' },
   proj: { color: colors.muted, fontSize: 10.5, marginTop: 1 },
   projLive: { color: colors.text, fontWeight: '700' },
@@ -331,6 +335,9 @@ const styles = StyleSheet.create({
   game: { color: colors.muted, fontSize: 10.5, marginTop: 2, flexShrink: 1, alignSelf: 'stretch' },
   clock: { color: colors.text, fontWeight: '800' },
   liveTag: { color: '#FFFFFF', backgroundColor: '#E05555', fontSize: 7, fontWeight: '900', letterSpacing: 0.3 },
+  statRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2, alignSelf: 'stretch' },
+  statRowRight: { flexDirection: 'row-reverse' },
+  statsIn: { flexShrink: 1, marginTop: 0 },
   stats: { color: '#D9D0BD', fontSize: 11, fontWeight: '600', marginTop: 2, lineHeight: 15, alignSelf: 'stretch' },
   good: { color: colors.live, fontWeight: '800' },
   bad: { color: '#EF7A7A', fontWeight: '800' },

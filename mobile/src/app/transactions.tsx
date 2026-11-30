@@ -8,6 +8,7 @@ import { ErrorState, Loading } from '../components/ScreenState';
 import { Back, Note, Screen, Title, firstName, ui } from '../components/ui';
 import { type BidResult, type Offer, type OfferPiece, type Transactions, apiSend, useApi } from '../lib/api';
 import { colors } from '../lib/theme';
+import { playerPath } from '../lib/playerPath';
 
 export { ScreenError as ErrorBoundary } from '../components/ScreenState';
 
@@ -29,7 +30,7 @@ export default function TransactionsPage() {
     seen.current = true;
   }, [refresh]));
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="transactions" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 
@@ -190,7 +191,7 @@ function OfferCard({ offer, label, right, gold, children }: { offer: Offer; labe
 
 function Piece({ p }: { p: OfferPiece }) {
   return (
-    <Pressable disabled={p.kind !== 'player'} onPress={() => p.player_id && router.push(`/player/${p.player_id}`)} style={styles.piece}>
+    <Pressable disabled={p.kind !== 'player'} onPress={() => p.player_id && router.push(playerPath(p.player_id, p.name))} style={styles.piece}>
       {p.kind === 'player'
         ? <Headshot playerId={p.player_id} pos={p.pos} team={p.nfl_team} size={48} />
         : <View style={styles.pick}><Text style={styles.pickText}>{p.kind === 'cap' ? '$' : 'PICK'}</Text></View>}

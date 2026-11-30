@@ -23,7 +23,7 @@ export { ScreenError as ErrorBoundary } from '../../components/ScreenState';
 // contract history and health.
 export default function Player() {
   // section=health (from Home's Lineup check) opens the page scrolled to the Health card.
-  const { id, section } = useLocalSearchParams<{ id: string; section?: string }>();
+  const { id, section, name: passedName } = useLocalSearchParams<{ id: string; section?: string; name?: string }>();
   const [live, setLive] = useState(false);
   const [stackY, setStackY] = useState<number | null>(null);
   const [healthY, setHealthY] = useState<number | null>(null);
@@ -32,7 +32,7 @@ export default function Player() {
   useEffect(() => setLive(!!data?.live), [data]);
   const { isTarget, toggle } = useTargets();
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label={passedName || 'player'} />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

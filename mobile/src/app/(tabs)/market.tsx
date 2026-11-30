@@ -11,6 +11,7 @@ import { type LeagueOwner, type LeaguePlayer, type LeaguePlayers, type NextGame,
 import { nameMatches } from '../../lib/players';
 import { colors } from '../../lib/theme';
 import { useTargets } from '../../lib/targets';
+import { playerPath } from '../../lib/playerPath';
 
 const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K'] as const;
 const PAGE = 40;
@@ -47,7 +48,7 @@ function PlayerRow({ p, line, sort }: { p: LeaguePlayer; line: string | null; so
     : p.rookie ? { label: 'ROOKIE', tone: 'gold' as const } : null;
   const facts = line ?? [p.age != null ? `Age ${p.age}` : null, p.pos_rank ?? null].filter(Boolean).join(' · ');
   return (
-    <Pressable onPress={() => router.push(`/player/${p.player_id}`)} style={styles.row}>
+    <Pressable onPress={() => router.push(playerPath(p.player_id, p.name))} style={styles.row}>
       <Pressable onPress={() => toggle(p.player_id)} hitSlop={10} style={styles.star}>
         <Text style={[styles.starText, saved && styles.starTextOn]}>{saved ? '★' : '☆'}</Text>
       </Pressable>
@@ -250,7 +251,7 @@ function PlayersList({ query }: { query?: string }) {
     return { rows: [...out].sort(SORTERS[filters.sort]), countFor, salaries };
   }, [data, needle, status, filters, saved]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="marketplace" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

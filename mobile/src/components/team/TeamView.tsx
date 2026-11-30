@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Dimensions, Modal, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { Pressable } from '../Pressable';
 
@@ -9,6 +9,7 @@ import { PlayerFace } from '../PlayerFace';
 import { LineupSheet, type Picking, SlotChip } from './LineupSheet';
 import { PointsChip } from './PointsChips';
 import { Card, Note, Pill, Row, SwipeTabs, firstName, money, ordinal, record, ui } from '../ui';
+import { playerPath } from '../../lib/playerPath';
 
 const TABS = ['Roster', 'Contracts', 'Picks'] as const;
 
@@ -239,16 +240,16 @@ function PlayerRow({ p, first, showSlot, chip, onEmpty, w, season }: { p: Player
   );
   const label = showSlot && p.slot ? p.slot : p.pos;
   const live = w?.status === 'playing';
-  // Yet to play: his game hasn't kicked off. Ruled out (OUT, IR, suspended) before kickoff = red edge and 0 instead.
+  // Yet to play: his game hasn't kicked off, so his slot chip is outlined (Tommy, 2026-11-30; replaced the dashed
+  // edge). Ruled out (OUT, IR, suspended) before kickoff = red edge and 0 instead.
   const waiting = !!w && w.status === 'waiting' && !kickedOff(w);
   const ruledOut = waiting && ruledOutTag(injury);
   return (
     // A hurt player opens straight to the Health section of his page.
-    <Pressable onPress={() => go(injury ? `/player/${p.player_id}?section=health` : `/player/${p.player_id}`)}>
-      <View style={[styles.prow, first && styles.prowFirst, live && styles.prowLive, waiting && styles.prowWait, ruledOut && styles.prowOut]}>
-        {waiting && !ruledOut ? <WaitEdge /> : null}
+    <Pressable onPress={() => go(playerPath(p.player_id, p.name, injury ? 'health' : undefined))}>
+      <View style={[styles.prow, first && styles.prowFirst, live && styles.prowLive, ruledOut && styles.prowOut]}>
         <View style={styles.pmain}>
-          {chip}
+          {waiting && !ruledOut && isValidElement(chip) ? cloneElement(chip as ReactElement<{ waiting?: boolean }>, { waiting: true }) : chip}
           <Face p={p} label={chip ? p.pos : label} hurt={!!injury} />
           <View style={ui.flex}>
             <View style={styles.nameLine}>
@@ -351,16 +352,6 @@ function Points({ p, w, out }: { p: Player; w?: WeekPlayer; out?: boolean }) {
 // Injury tags that mean he won't play at all.
 const ruledOutTag = (tag: string | null) => tag === 'OUT' || tag === 'IR' || tag === 'SUS' || tag === 'PUP';
 
-// The dashed gold left edge on a starter who hasn't played yet. iOS can't dash one side of a border,
-// so it's a stack of short dashes clipped to the row's height.
-function WaitEdge() {
-  return (
-    <View style={styles.waitEdge} pointerEvents="none">
-      {Array.from({ length: 24 }, (_, i) => <View key={i} style={styles.waitDash} />)}
-    </View>
-  );
-}
-
 // "$48 · thru 2027" (or "No contract"), the salary in white (Tommy, 2026-11-20). Nest it inside a styled Text.
 function contractText(p: Player, season: number) {
   if (p.gone) return 'Not on your team now';
@@ -433,7 +424,7 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
           <Card style={styles.half}>
             <Text style={styles.eyebrow}>TAXI</Text>
             {taxi.length ? taxi.map((p) => (
-              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(`/player/${p.player_id}`)} hitSlop={4}>
+              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(playerPath(p.player_id, p.name))} hitSlop={4}>
                 <Text style={ui.name} numberOfLines={1}>{p.name}</Text>
                 <Text style={ui.sub}>{p.pos} · {money(p.salary)} cap</Text>
               </Pressable>
@@ -442,7 +433,7 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
           <Card style={styles.half}>
             <Text style={styles.eyebrow}>IR</Text>
             {ir.length ? ir.map((p) => (
-              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(`/player/${p.player_id}`)} hitSlop={4}>
+              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(playerPath(p.player_id, p.name))} hitSlop={4}>
                 <Text style={ui.name} numberOfLines={1}>{p.name}</Text>
                 <Text style={ui.sub}>{p.pos} · {money(p.salary)}</Text>
               </Pressable>
@@ -494,13 +485,13 @@ function ContractsTab({ team }: { team: TeamPage }) {
           const tag = p.designation === 'taxi' ? 'T' : p.designation === 'ir' ? 'IR' : p.is_rookie ? 'R' : null;
           const left = Math.max(p.years_left, 1);
           return (
-            <Row key={p.player_id} first={i === 0} onPress={() => go(`/player/${p.player_id}`)}>
+            <Row key={p.player_id} first={i === 0} onPress={() => go(playerPath(p.player_id, p.name))}>
               <Face p={p} label={p.pos} />
               <View style={ui.flex}>
                 <View style={styles.nameLine}>
                   <Text style={[ui.name, styles.shrink]} numberOfLines={1}>{p.name}</Text>
-                  <YearDots left={left} total={Math.max(p.total_years ?? 0, left)} />
                   {tag ? <Pill label={tag} tone={tag === 'IR' ? 'out' : 'gold'} /> : null}
+                  <YearDots left={left} total={Math.max(p.total_years ?? 0, left)} />
                 </View>
                 <Text style={[ui.sub, styles.subGap]}>{p.pos} · {p.ppg != null ? `${p.ppg.toFixed(1)} PPG` : 'no games yet'}</Text>
               </View>
@@ -779,10 +770,7 @@ const styles = StyleSheet.create({
   tabTextOn: { color: colors.text },
   prow: { paddingVertical: 10, paddingHorizontal: 4, borderTopWidth: 1, borderTopColor: '#22352B' },
   prowFirst: { borderTopWidth: 0 },
-  prowWait: { paddingLeft: 7, backgroundColor: 'rgba(200,155,74,0.05)', borderRadius: 6 },
   prowOut: { borderLeftWidth: 3, borderLeftColor: '#EF7A7A', borderRadius: 6 },
-  waitEdge: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, overflow: 'hidden', gap: 3 },
-  waitDash: { width: 3, height: 5, borderRadius: 1, backgroundColor: colors.gold },
   prowLive: { borderLeftWidth: 3, borderLeftColor: colors.live, backgroundColor: 'rgba(76,195,138,0.08)', borderRadius: 6 },
   pmain: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   game: { color: colors.muted, fontSize: 11.5, marginTop: 3 },

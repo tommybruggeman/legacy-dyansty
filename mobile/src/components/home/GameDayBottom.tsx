@@ -9,6 +9,7 @@ import { colors } from '../../lib/theme';
 import { Avatar } from '../Pictures';
 import { PlayerFace } from '../PlayerFace';
 import { Card, firstName, teamLabel, ui } from '../ui';
+import { playerPath } from '../../lib/playerPath';
 
 // The bottom of game-day Home, picked by the server from the clock:
 // Highest projected Thu-Sat, the week's scoreboard on Sunday, then Shotgun watch
@@ -52,7 +53,7 @@ function Risers({ rows, week }: { rows: Riser[]; week: number }) {
       </View>
       {shown.length === 0 ? <Text style={[ui.sub, styles.gap]}>No {pos} projections yet.</Text> : null}
       {shown.map((r, i) => (
-        <Pressable key={r.player_id} style={[styles.riser, i > 0 && styles.line]} onPress={() => router.push(`/player/${r.player_id}`)}>
+        <Pressable key={r.player_id} style={[styles.riser, i > 0 && styles.line]} onPress={() => router.push(playerPath(r.player_id, r.name))}>
           <Text style={styles.rank}>{i + 1}</Text>
           <PlayerFace name={r.name} team={r.team} pos={r.pos} size={40} hurt={!!r.injury} />
           <View style={ui.flex}>
