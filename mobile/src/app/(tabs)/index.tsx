@@ -14,6 +14,7 @@ import { type BoxScore, type ByeSide, type HomeData, type HomeSide, type LivePla
 import { syncLiveActivity } from '../../lib/liveActivity';
 import { askForAlertsOnHome } from '../../lib/push';
 import { colors } from '../../lib/theme';
+import { playerPath } from '../../lib/playerPath';
 
 // Home changes with the calendar: last week's recap (Tuesday), a preview
 // before kickoff, live scores on game days and Monday night's "still to
@@ -263,7 +264,7 @@ function PlayerHeads({ title, right, players, showPoints = true, sub }: {
       <Eyebrow right={right}>{title}</Eyebrow>
       <View style={styles.heads}>
         {players.map((p, i) => (
-          <Pressable key={`${p.player_id}-${i}`} style={styles.head} onPress={p.player_id ? () => router.push(`/player/${p.player_id}`) : undefined}>
+          <Pressable key={`${p.player_id}-${i}`} style={styles.head} onPress={p.player_id ? () => router.push(playerPath(p.player_id!, p.name)) : undefined}>
             <Headshot playerId={p.player_id} pos={p.pos} team={p.team} ring={showPoints ? ring(p) : 'gold'} />
             <Text style={styles.headName} numberOfLines={1}>{shortName(p.name)}</Text>
             {showPoints ? <Text style={styles.headPts}>{p.status === 'waiting' ? '—' : pts(p.points)}</Text> : null}

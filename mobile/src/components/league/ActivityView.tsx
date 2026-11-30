@@ -8,6 +8,7 @@ import { colors } from '../../lib/theme';
 import { PlayerFace } from '../PlayerFace';
 import { ErrorState, Loading } from '../ScreenState';
 import { Card, Note, Pill, money, ui } from '../ui';
+import { playerPath } from '../../lib/playerPath';
 
 const FILTERS = ['All', 'Trades', 'Adds & drops', 'Draft', 'Mine'] as const;
 const PAGE = 30;
@@ -255,7 +256,7 @@ function DraftCard({ draft, me }: { draft: Draft; me: string | null }) {
         <Text style={styles.when}>{`${itemDate(draft.date)} · ${draft.picks.length} picks`}</Text>
       </View>
       {picks.map((p) => (
-        <Pressable key={`${p.round}.${p.slot}.${p.player_id}`} onPress={() => router.push(`/player/${p.player_id}`)} style={styles.row}>
+        <Pressable key={`${p.round}.${p.slot}.${p.player_id}`} onPress={() => router.push(playerPath(p.player_id, p.name))} style={styles.row}>
           <Text style={styles.slot}>{p.round && p.slot ? `${p.round}.${String(p.slot).padStart(2, '0')}` : ''}</Text>
           <PlayerFace name={p.name} team={p.nfl_team} pos={p.pos} size={32} />
           <View style={ui.flex}>
@@ -277,7 +278,7 @@ function PlayerLine({ p, tag, right, rightLabel, extra, bids, bidCount }: {
   p: MovePlayer; tag?: 'ADD' | 'DROP'; right?: string; rightLabel?: string; extra?: string | null; bids?: () => void; bidCount?: number;
 }) {
   return (
-    <Pressable onPress={() => router.push(`/player/${p.player_id}`)} style={styles.row}>
+    <Pressable onPress={() => router.push(playerPath(p.player_id, p.name))} style={styles.row}>
       <PlayerFace name={p.name} team={p.nfl_team} pos={p.pos} size={36} />
       <View style={ui.flex}>
         <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
