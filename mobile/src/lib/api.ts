@@ -859,6 +859,8 @@ export type HomeBottom =
       needs: { points: number; to_pass: string; who: string; who_is_me: boolean; to_pass_is_me: boolean } | null;
     } | null; scoreboard?: { matchup_id: number; teams: BoardSide[]; mine: boolean }[] };
 export type HomeData = {
+  // Home's page title for this stretch of the year (Game Day, Recap, Draft Week...); older servers send none.
+  title?: string | null;
   phase: 'game_day' | 'recap' | 'playoffs' | 'decisions' | 'draft_prep';
   season: number;
   week: number;
@@ -881,7 +883,8 @@ export type HomeData = {
   lineup_issues?: LivePlayer[];
   race?: RaceRow[];
   bottom?: HomeBottom;
-  top5_line?: { line: number; final: boolean } | null;
+  // score / projected / chance (my % to finish top 5) come with servers from 2026-11-30 on.
+  top5_line?: { line: number; final: boolean; score?: number; projected?: number; chance?: number | null } | null;
   series?: { wins: number; losses: number; ties: number } | null;
   weeks_left?: number;
   bracket?: {

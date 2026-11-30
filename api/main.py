@@ -2447,7 +2447,7 @@ def _home_raw(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, An
             try:  # the projected 5th-best final score this week (1 standings point for a top-5 week)
                 now_mt = datetime.now(front_office.LEAGUE_TZ)
                 live_all = _league_live(client, ctx, week, home.kickoffs(_nfl_week(client, ctx["season"], week)), now_mt)
-                out["top5_line"] = home.top5_line(live_all, final=current["is_final"])
+                out["top5_line"] = home.top5_line(live_all, final=current["is_final"], my_roster_id=my_roster)
             except Exception as exc:
                 print(f"APP_HOME_TOP5_ERROR {type(exc).__name__}", flush=True)
         if phase in ("game_day", "playoffs"):
@@ -2549,7 +2549,26 @@ def _home_raw(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, An
         out["roster_count"] = counts.get(ctx["team_id"], 0)
         out["roster_max"] = home.ROSTER_MAX
         out["coming_off"] = home.coming_off_books(state.get("roster", []), ctx["team_id"])
+    out["title"] = _home_title(client, ctx, phase, today, week, out)
     return out
+
+
+def _home_title(client: Client, ctx: dict[str, Any], phase: str, today: Any, week: int, out: dict[str, Any]) -> str | None:
+    """Home's page title for this stretch of the year (home.page_title). None = the app keeps its own."""
+    try:
+        kwargs: dict[str, Any] = {}
+        if phase == "game_day":
+            kwargs["game_today"] = home.game_today(home.kickoffs(_nfl_week(client, ctx["season"], week)).values(), today)
+        elif phase == "playoffs":
+            kwargs["playoff_label"] = (out.get("playoff_game") or {}).get("label")
+        elif phase in ("decisions", "draft_prep"):
+            from league_ai.settings_store import load_settings
+            s = cache.cached(("offseason_dates", ctx["league_id"]), 300, lambda: load_settings(client, ctx["league_id"]))
+            kwargs.update(rookie_draft_at=s.rookie_draft_at, fa_auction_at=s.fa_auction_at)
+        return home.page_title(phase, today, **kwargs)
+    except Exception as exc:
+        print(f"APP_HOME_TITLE_ERROR {type(exc).__name__}", flush=True)
+        return None
 
 
 class DecisionRequest(BaseModel):
