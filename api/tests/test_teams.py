@@ -221,3 +221,14 @@ def test_ir_card_shows_the_cap_charge_after_the_ir_break():
 def test_ir_break_matches_by_name_when_the_row_has_no_player_id():
     state = {**STATE, "cap_adjustments": [{"player_name": "Davante Adams", "amount": -7, "adjustment_type": "ir_adjustment"}]}
     assert teams.roster_rows(state, T1, {}, [], {}, {})["ir"][0]["salary"] == 7
+
+
+def test_scored_lineup_uses_the_matchup_starters():
+    # Sleeper's roster list still had Hampton starting; the matchup (what is scored) had Golden.
+    def card(pid, pos, ppg=1.0):
+        return {"player_id": pid, "name": pid, "pos": pos, "ppg": ppg, "designation": None}
+    roster = {"starters": [card("allen", "QB"), card("hampton", "RB")], "bench": [card("golden", "WR"), card("x", "WR")],
+              "taxi": [], "ir": []}
+    out = teams.scored_lineup(roster, ["allen", "golden"], ["QB", "FLEX", "BN"])
+    assert [(p["player_id"], p["slot"]) for p in out["starters"]] == [("allen", "QB"), ("golden", "FLX")]
+    assert [p["player_id"] for p in out["bench"]] == ["hampton", "x"]

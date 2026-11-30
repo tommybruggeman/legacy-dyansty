@@ -316,6 +316,27 @@ def week_lineup(
     return {**roster, "starters": starters, "bench": bench}
 
 
+def scored_lineup(roster: dict[str, Any], starter_ids: list[str], slots: list[str]) -> dict[str, Any]:
+    """This week's lineup as it is being scored (the matchup's starters), when Sleeper's roster list of starters
+    disagrees with it (Tommy, 2026-11-30: My Team showed Hampton while Golden was the one scoring). Same players and
+    cards; only who starts, in which slot, and the bench change. Taxi and IR stay as they are."""
+    pool = {p["player_id"]: p for p in roster["starters"] + roster["bench"] if p.get("player_id")}
+    held = {p["player_id"]: p for p in roster["taxi"] + roster["ir"] if p.get("player_id")}
+    lineup_slots = [s for s in slots if s in LINEUP_SLOTS]
+    starters = []
+    for index, pid in enumerate(starter_ids):
+        slot = lineup_slots[index] if index < len(lineup_slots) else ""
+        slot = "FLX" if "FLEX" in slot else slot
+        player = (pool.get(pid) or held.get(pid)) if pid and pid != "0" else None
+        starters.append({**player, "slot": slot or player["pos"]} if player else {**EMPTY_SLOT, "slot": slot})
+    taken = {p["player_id"] for p in starters if p.get("player_id")}
+    order = {"QB": 0, "RB": 1, "WR": 2, "TE": 3, "K": 4}
+    bench = sorted((p for pid, p in pool.items() if pid not in taken),
+                   key=lambda p: (order.get(p["pos"], 9), -(p["ppg"] or 0), p["name"]))
+    return {**roster, "starters": starters, "bench": bench,
+            "taxi": [p for p in roster["taxi"] if p["player_id"] not in taken], "ir": [p for p in roster["ir"] if p["player_id"] not in taken]}
+
+
 def _dead_rows(state: dict[str, Any], team_id: str) -> list[dict[str, Any]]:
     return [
         r for r in state_cap_adjustments({"dead_cap": state.get("dead_cap", []), "cap_adjustments": state.get("cap_adjustments", [])})
