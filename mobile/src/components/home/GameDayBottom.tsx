@@ -122,8 +122,8 @@ const BEER_MUG = require('../../../assets/beer-mug.png');
 
 function Shotgun({ data }: { data: Shot }) {
   const { last, locked } = data;
-  // Locked, or nobody else within striking distance: show the final card for last place.
-  if (locked || data.danger.length === 0) {
+  // Locked only when the server says nobody can still catch last place (projection gaps alone never lock it).
+  if (locked) {
     return (
       <Card style={styles.shotCard}>
         <View style={styles.lock}>
