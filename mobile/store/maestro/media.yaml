@@ -32,13 +32,25 @@ appId: com.tommybruggeman.legacydynasty
 - tapOn: "Front Office(, tab.*)?"
 - waitForAnimationToEnd:
     timeout: 15000
-- tapOn: "Ask your assistant GM.*"
-- inputText: "Who should I start at flex this week?"
-- tapOn: "↑"
 - extendedWaitUntil:
-    visible: ".*Report.*"
-    timeout: 120000
-- hideKeyboard
+    visible: ".*[Aa]ssistant GM.*"
+    timeout: 90000
+    optional: true
+- runFlow:
+    when:
+      visible: ".*[Aa]sk your assistant GM.*"
+    commands:
+      - tapOn: ".*[Aa]sk your assistant GM.*"
+      - inputText: "Who should I start at flex this week?"
+      - tapOn:
+          text: "↑"
+          optional: true
+      - extendedWaitUntil:
+          visible: ".*Report.*"
+          timeout: 120000
+          optional: true
+      - hideKeyboard:
+          optional: true
 - waitForAnimationToEnd:
     timeout: 15000
 - takeScreenshot: raw-gm
