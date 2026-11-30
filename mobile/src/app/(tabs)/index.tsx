@@ -9,7 +9,7 @@ import { ProspectCard } from '../../components/home/ProspectCard';
 import { GameDayBottom, Scoreboard } from '../../components/home/GameDayBottom';
 import { Avatar, Headshot, type Ring } from '../../components/Pictures';
 import { ErrorState, Loading } from '../../components/ScreenState';
-import { Bar, Card, Pill, Screen, firstName, money, teamLabel, ordinal, record, ui } from '../../components/ui';
+import { Card, Pill, Screen, firstName, money, teamLabel, ordinal, record, ui } from '../../components/ui';
 import { type BoxScore, type ByeSide, type HomeData, type HomeSide, type LivePlayer, type HomePlayoffGame, type PlayoffSide, type RaceRow, type RookieDeal, type TableRow, apiSend, LIVE_POLL_MS, prefetch, useApi } from '../../lib/api';
 import { syncLiveActivity } from '../../lib/liveActivity';
 import { askForAlertsOnHome } from '../../lib/push';
@@ -142,10 +142,34 @@ function SplitOdds({ odds }: { odds: [number, number] }) {
   );
 }
 
+// The top-5 track (Tommy picked A2, 2026-11-29): the bar is my race to the top-5 standings point. Solid gold = scored,
+// faint gold = what my unfinished starters still project, white tick = the projected top-5 line; under it only my
+// % chance to finish top 5. Shown from my first kickoff until the week is final.
+type Top5 = NonNullable<HomeData['top5_line']>;
+function Top5Track({ t, score, projected }: { t: Top5; score: number; projected?: number }) {
+  const proj = Math.max(score, projected ?? t.projected ?? score);
+  const max = Math.max(t.line, proj, 1) * 1.1;
+  const pct = (n: number) => `${Math.max(0, Math.min(100, (n / max) * 100))}%` as const;
+  return (
+    <View style={styles.track}>
+      <View style={styles.trackBar}>
+        <View style={[styles.trackProj, { width: pct(proj) }]} />
+        <View style={[styles.trackNow, { width: pct(score) }]} />
+        <View style={[styles.trackTick, { left: pct(t.line) }]} />
+      </View>
+      <View style={styles.trackNums}>
+        <Text style={styles.trackLeft}><Text style={ui.gold}>{pts(score)}</Text>{`  →  proj ${proj.toFixed(1)}`}</Text>
+        <Text style={styles.trackRight}>{`Top 5 · ${t.line.toFixed(1)}`}</Text>
+      </View>
+      {t.chance != null ? <Text style={styles.trackChance}>Top-5 chance <Text style={ui.gold}>{`${t.chance}%`}</Text></Text> : null}
+    </View>
+  );
+}
+
 // final: the matchup is over, so a gold WINNER tag sits under the winning score (the losing score is already dimmed).
-function Hero({ title, chip, pill, me, them, week, matchupId, meLabel, themLabel, badges, showScores = true, proj, odds, final = false, vsSub, note }: {
+function Hero({ title, chip, pill, me, them, week, matchupId, meLabel, themLabel, badges, top5, showScores = true, proj, odds, final = false, vsSub, note }: {
   title: string; chip?: string; pill?: ReactNode; me: HomeSide; them?: HomeSide | null; week: number; matchupId?: number;
-  meLabel?: string; themLabel?: string; badges: Badge[]; showScores?: boolean; proj?: [number, number] | null;
+  meLabel?: string; themLabel?: string; badges: Badge[]; top5?: Top5 | null; showScores?: boolean; proj?: [number, number] | null;
   odds?: [number, number] | null; final?: boolean; vsSub?: string | null; note?: string | null;
 }) {
   const total = me.score + (them?.score ?? 0);
@@ -174,7 +198,7 @@ function Hero({ title, chip, pill, me, them, week, matchupId, meLabel, themLabel
           </View>
           <Side s={them} label={themLabel ?? (them ? firstName(them.name ?? '') : 'Bye')} lead={!total || !ahead} projected={them ? proj?.[1] : undefined} />
         </View>
-        <View style={styles.bar}><Bar fraction={total ? me.score / total : 0.5} /></View>
+        {top5 ? <Top5Track t={top5} score={me.score} projected={proj?.[0]} /> : null}
         {badges.length ? <Badges items={badges} /> : null}
         {note ? <Text style={styles.heroNote}>{note}</Text> : null}
       </Card>
@@ -221,7 +245,8 @@ function LiveHero({ data, title, pill, done }: { data: HomeData; title: string; 
       proj={proj}
       odds={odds}
       final={final}
-      badges={line && !final ? [[line.line.toFixed(1), 'PROJ. TOP-5 LINE']] : []}
+      badges={[]}
+      top5={line && !final && !line.final ? line : null}
     />
   );
 }
@@ -606,7 +631,7 @@ function PlayoffHeroCard({ data, pg, box, carry }: { data: HomeData; pg: HomePla
   const me = asSide(pg.me, score?.[0]);
   const badges: Badge[] = pre
     ? [[pts(me.score), 'YOU'], [line && !line.final ? line.line.toFixed(1) : '—', 'PROJ TOP 5'], [pg.them ? pts(asSide(pg.them, score?.[1]).score) : '—', them ? them.toUpperCase() : 'BYE']]
-    : !final && line && !line.final ? [[line.line.toFixed(1), 'PROJ. TOP-5 LINE']] : [];
+    : [];
   const note = pg.legs > 1 ? (final ? 'Final · round total, both weeks' : `Week ${pg.leg} of ${pg.legs} · round total`) : null;
   return (
     <Hero
@@ -623,6 +648,7 @@ function PlayoffHeroCard({ data, pg, box, carry }: { data: HomeData; pg: HomePla
       odds={odds}
       final={final}
       badges={badges}
+      top5={!pre && !final && !carry && line && !line.final ? line : null}
       note={note}
     />
   );
@@ -961,7 +987,15 @@ const styles = StyleSheet.create({
   proj: { color: colors.muted, fontSize: 12, marginTop: -4 },
   winner: { color: colors.gold, fontSize: 10, fontWeight: '800', letterSpacing: 1.4, marginTop: -2 },
   hidden: { opacity: 0 },
-  bar: { marginTop: 12 },
+  track: { marginTop: 14 },
+  trackBar: { height: 10, borderRadius: 5, backgroundColor: colors.card, overflow: 'visible' },
+  trackProj: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 5, backgroundColor: '#5C4A2A' },
+  trackNow: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 5, backgroundColor: colors.gold },
+  trackTick: { position: 'absolute', top: -5, width: 3, height: 20, marginLeft: -1.5, borderRadius: 2, backgroundColor: colors.text },
+  trackNums: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  trackLeft: { color: colors.muted, fontSize: 12, fontWeight: '700' },
+  trackRight: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  trackChance: { color: colors.text, fontSize: 14, fontWeight: '800', textAlign: 'center', marginTop: 8 },
   badges: { flexDirection: 'row', gap: 8, marginTop: 12 },
   byeTag: { marginTop: 8, fontSize: 9.5, fontWeight: '800', letterSpacing: 1, color: colors.gold, borderWidth: 1, borderColor: 'rgba(200,155,74,0.5)', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, overflow: 'hidden' },
   champ: { alignItems: 'center', paddingVertical: 18, overflow: 'hidden' },

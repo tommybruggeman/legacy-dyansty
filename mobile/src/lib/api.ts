@@ -883,7 +883,8 @@ export type HomeData = {
   lineup_issues?: LivePlayer[];
   race?: RaceRow[];
   bottom?: HomeBottom;
-  top5_line?: { line: number; final: boolean } | null;
+  // score / projected / chance (my % to finish top 5) come with servers from 2026-11-30 on.
+  top5_line?: { line: number; final: boolean; score?: number; projected?: number; chance?: number | null } | null;
   series?: { wins: number; losses: number; ties: number } | null;
   weeks_left?: number;
   bracket?: {

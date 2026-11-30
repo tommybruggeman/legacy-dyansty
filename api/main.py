@@ -2447,7 +2447,7 @@ def _home_raw(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, An
             try:  # the projected 5th-best final score this week (1 standings point for a top-5 week)
                 now_mt = datetime.now(front_office.LEAGUE_TZ)
                 live_all = _league_live(client, ctx, week, home.kickoffs(_nfl_week(client, ctx["season"], week)), now_mt)
-                out["top5_line"] = home.top5_line(live_all, final=current["is_final"])
+                out["top5_line"] = home.top5_line(live_all, final=current["is_final"], my_roster_id=my_roster)
             except Exception as exc:
                 print(f"APP_HOME_TOP5_ERROR {type(exc).__name__}", flush=True)
         if phase in ("game_day", "playoffs"):

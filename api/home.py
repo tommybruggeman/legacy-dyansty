@@ -549,13 +549,39 @@ def team_live(rows: list[dict[str, Any]], info: dict[str, dict[str, Any]], start
 TOP_FIVE = 5
 
 
-def top5_line(live: dict[int, dict[str, Any]], final: bool = False, places: int = TOP_FIVE) -> dict[str, Any] | None:
-    """The score it takes to finish top 5 this week: the 5th-best projected final (the 5th-best score once final)."""
+def top5_line(live: dict[int, dict[str, Any]], final: bool = False, places: int = TOP_FIVE,
+              my_roster_id: int | None = None) -> dict[str, Any] | None:
+    """The score it takes to finish top 5 this week: the 5th-best projected final (the 5th-best score once final).
+    With my roster: my score now, projected final and % chance to finish top 5 (top5_odds), for Home's top-5 track."""
     if len(live) < places:
         return None
     key = "score" if final else "projected"
     finals = sorted((t[key] for t in live.values()), reverse=True)
-    return {"line": round(finals[places - 1], 1), "final": final}
+    out: dict[str, Any] = {"line": round(finals[places - 1], 1), "final": final}
+    mine = live.get(my_roster_id) if my_roster_id is not None else None
+    if mine:
+        out.update(score=round(mine["score"], 1), projected=round(mine["projected"], 1),
+                   chance=top5_odds(live, places).get(my_roster_id))
+    return out
+
+
+def top5_odds(live: dict[int, dict[str, Any]], places: int = TOP_FIVE, sims: int = 2000) -> dict[int, float]:
+    """Each team's % chance to finish in the week's top `places`, simulated the same way as last_odds
+    (score now + a normal draw of what its unfinished starters still score). Ties go to the team (a shared
+    5th place still earns the point). Free; seeded so it doesn't flicker."""
+    if not live:
+        return {}
+    rng = random.Random(11)
+    ids = list(live)
+    hits = dict.fromkeys(ids, 0)
+    for _ in range(sims):
+        finals = {rid: live[rid]["score"] + (max(0.0, live[rid]["rest"] + rng.gauss(0.0, 1.0) * live[rid].get("sd", 0.0))
+                                             if live[rid].get("left") else 0.0) for rid in ids}
+        cut = sorted(finals.values(), reverse=True)[places - 1] if len(ids) >= places else -1.0
+        for rid in ids:
+            if finals[rid] >= cut:
+                hits[rid] += 1
+    return {rid: round(100.0 * hits[rid] / sims) for rid in ids}
 
 
 def scoreboard(games: list[dict[str, Any]], live: dict[int, dict[str, Any]], my_roster_id: int | None,

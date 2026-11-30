@@ -278,3 +278,14 @@ def test_page_title_draft_and_auction():
     assert t(_d(2027, 8, 1)) == "Bidding Day"
     assert t(_d(2027, 8, 2)) == "Draft Prep"
     assert home.page_title("draft_prep", _d(2027, 7, 24), rookie_draft_at="bad") == "Draft Prep"
+
+
+def test_top5_line_carries_my_chance():
+    live = {r: {"score": 100.0 - 10 * r, "left": 0, "rest": 0.0, "sd": 0.0, "projected": 100.0 - 10 * r, "playing": 0} for r in range(1, 11)}
+    live[7] = {"score": 30.0, "left": 3, "rest": 30.0, "sd": 12.0, "projected": 60.0, "playing": 1}  # 5th place is 50
+    out = home.top5_line(live, my_roster_id=7)
+    assert out["line"] == 60.0 and out["score"] == 30.0 and out["projected"] == 60.0
+    assert 50 < out["chance"] < 100
+    assert home.top5_line(live, my_roster_id=1)["chance"] == 100
+    assert home.top5_line(live, my_roster_id=10)["chance"] == 0
+    assert "chance" not in home.top5_line(live)
