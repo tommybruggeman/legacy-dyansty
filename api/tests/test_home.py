@@ -256,7 +256,9 @@ def test_page_title_by_phase():
     sun, tue, wed = _d(2026, 11, 29), _d(2026, 12, 1), _d(2026, 12, 2)
     assert home.page_title("recap", tue) == "Recap"
     assert home.page_title("game_day", wed) == "Pregame"
-    assert home.page_title("game_day", wed, week_started=True) == "Game Prep"
+    assert home.page_title("game_day", wed, game_today=True) == "Game Day"
+    assert home.page_title("game_day", _d(2026, 12, 4)) == "Game Prep"  # Friday
+    assert home.page_title("game_day", _d(2026, 12, 5), game_today=True) == "Game Day"  # a Saturday game
     assert home.page_title("game_day", sun, game_today=True) == "Game Day"
     assert home.page_title("playoffs", _d(2026, 12, 20), playoff_label="Semifinal") == "Semifinals"
     assert home.page_title("playoffs", _d(2026, 12, 27), playoff_label="Championship") == "Championship"
@@ -266,7 +268,6 @@ def test_page_title_by_phase():
     assert home.page_title("draft_prep", _d(2027, 7, 10)) == "Draft Prep"
     kick = _dt(2026, 11, 29, 18, 0, tzinfo=_tz.utc)
     assert home.game_today([kick], sun) and not home.game_today([kick], wed)
-    assert home.week_started([kick], _d(2026, 11, 30)) and not home.week_started([kick], sun)
 
 
 def test_page_title_draft_and_auction():

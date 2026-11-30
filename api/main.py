@@ -2558,8 +2558,7 @@ def _home_title(client: Client, ctx: dict[str, Any], phase: str, today: Any, wee
     try:
         kwargs: dict[str, Any] = {}
         if phase == "game_day":
-            starts = list(home.kickoffs(_nfl_week(client, ctx["season"], week)).values())
-            kwargs.update(game_today=home.game_today(starts, today), week_started=home.week_started(starts, today))
+            kwargs["game_today"] = home.game_today(home.kickoffs(_nfl_week(client, ctx["season"], week)).values(), today)
         elif phase == "playoffs":
             kwargs["playoff_label"] = (out.get("playoff_game") or {}).get("label")
         elif phase in ("decisions", "draft_prep"):

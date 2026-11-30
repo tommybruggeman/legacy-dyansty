@@ -65,11 +65,11 @@ def _event_day(value: str | None) -> date | None:
         return None
 
 
-def page_title(phase_name: str, today: date, *, game_today: bool = False, week_started: bool = False, playoff_label: str | None = None,
+def page_title(phase_name: str, today: date, *, game_today: bool = False, playoff_label: str | None = None,
                rookie_draft_at: str | None = None, fa_auction_at: str | None = None) -> str:
     """Home's big page title, named for the stretch of the year (Tommy, 2026-11-29). The week lives on the card's
-    gold WK chip, so titles never repeat it. In season: Recap (Tuesday), Game Day (an NFL game today), Pregame
-    (no game today and the week's first game is still ahead), else Game Prep (no game today, mid-week). Playoffs: the round I'm in (Semifinals / Championship), else Playoffs; Tuesday is still Recap.
+    gold WK chip, so titles never repeat it. In season: Recap (Tuesday), Game Day on ANY day with an NFL game
+    (odd Wed/Fri/Sat games too), otherwise Pregame on Wednesday and Game Prep on the other days (Tommy, 2026-11-29). Playoffs: the round I'm in (Semifinals / Championship), else Playoffs; Tuesday is still Recap.
     Offseason: Draft Week / Draft Night and Auction Week / Bidding Day around the dates set in Settings,
     otherwise Offseason (until the June 30 rollover) and Draft Prep."""
     if phase_name in ("decisions", "draft_prep"):
@@ -84,17 +84,12 @@ def page_title(phase_name: str, today: date, *, game_today: bool = False, week_s
         return "Recap"
     if phase_name == "playoffs":
         return ROUND_TITLES.get(str(playoff_label or ""), "Playoffs")
-    return "Game Day" if game_today else "Game Prep" if week_started else "Pregame"
+    return "Game Day" if game_today else "Pregame" if today.weekday() == 2 else "Game Prep"
 
 
 def game_today(kickoff_times: Iterable[datetime], today: date) -> bool:
     """Any NFL kickoff on Home's calendar day (Pacific, same clock as the phase)."""
     return any(k.astimezone(HOME_TZ).date() == today for k in kickoff_times)
-
-
-def week_started(kickoff_times: Iterable[datetime], today: date) -> bool:
-    """The week's first NFL game was on an earlier day (Pregame before it, Game Prep after)."""
-    return any(k.astimezone(HOME_TZ).date() < today for k in kickoff_times)
 
 
 def schedule_week(gamedays: dict[int, str], today: date) -> int | None:
