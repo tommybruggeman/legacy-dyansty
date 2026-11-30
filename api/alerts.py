@@ -420,6 +420,26 @@ def clinched_teams(points: Mapping[int, float], weeks_left: int, spots: int, per
     return out
 
 
+# Pre-kickoff re-check (Tommy, 2026-11-29: "re-check calls ~90 minutes before games, when inactives come out"): once
+# the inactives are in, a healthy bench player who now clearly out-projects a starter gets one alert. Only clear calls
+# (25%+ and 3+ points apart): graded on every saved lineup, calls closer than that are near coin flips.
+UPGRADE_SHARE = 0.25
+UPGRADE_POINTS = 3.0
+
+
+def clear_upgrade(starter_proj: float | None, sub: Mapping[str, Any] | None) -> bool:
+    if not sub or starter_proj is None:
+        return False
+    better = float(sub.get("proj") or 0)
+    return better >= float(starter_proj) * (1 + UPGRADE_SHARE) and better - float(starter_proj) >= UPGRADE_POINTS
+
+
+def lineup_upgrade(*, week: int, slot: str, name: str, player_id: str, proj: float, sub: Mapping[str, Any]) -> Alert:
+    return Alert("lineup", f"swap:{week}:{player_id}", f"Start {sub['name']} over {name}?",
+                 f"With today's inactives in, {sub['name']} projects {float(sub['proj']):.1f} to {name}'s {float(proj):.1f} "
+                 f"in your {slot_word(slot)} spot.", LINEUP_URL)
+
+
 def best_sub(slot: str, bench: Iterable[Mapping[str, Any]], fits) -> dict[str, Any] | None:
     """The bench player with the best projection who can play `slot` (already filtered to healthy and not yet played)."""
     options = [b for b in bench if fits(slot, str(b.get("pos") or "")) and float(b.get("proj") or 0) > 0]
