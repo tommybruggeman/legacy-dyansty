@@ -33,7 +33,7 @@ export default function MyTeam() {
     ? <YourCalls calls={open} sleeperId={calls.data!.sleeper_league_id} onChange={calls.refresh} />
     : null;
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="your team" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

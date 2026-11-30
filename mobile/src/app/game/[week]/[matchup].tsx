@@ -36,7 +36,7 @@ export default function Game() {
   const { data, error, loading, reload } = useApi<BoxScore>(`/matchups/${week}/${matchup}`, live ? LIVE_REFRESH_MS : 0);
   useEffect(() => { if (data) setLive(!data.is_final); }, [data]);
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="matchup" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

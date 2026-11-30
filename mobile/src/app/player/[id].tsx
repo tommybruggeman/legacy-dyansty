@@ -32,7 +32,7 @@ export default function Player() {
   useEffect(() => setLive(!!data?.live), [data]);
   const { isTarget, toggle } = useTargets();
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="player page" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

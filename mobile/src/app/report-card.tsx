@@ -16,7 +16,7 @@ const pct = (record: string) => {
 export default function ReportCard() {
   const { data, error, loading, reload } = useApi<FrontOffice>('/front-office');
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="report card" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

@@ -12,7 +12,7 @@ import { colors } from '../lib/theme';
 export default function CommishTeam() {
   const teams = useApi<{ teams: TeamSummary[] }>('/teams');
   const [teamId, setTeamId] = useState<string | null>(null);
-  if (teams.loading && !teams.data) return <Loading />;
+  if (teams.loading && !teams.data) return <Loading label="teams" />;
   if (teams.error && !teams.data) return <ErrorState message={teams.error} onRetry={teams.reload} />;
   return (
     <Screen>

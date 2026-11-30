@@ -15,7 +15,7 @@ const initials = (name: string) =>
 export function TeamsView() {
   const { data, error, loading, reload } = useApi<TeamList>('/teams');
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="teams" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

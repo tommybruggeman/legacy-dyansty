@@ -29,7 +29,7 @@ export default function TransactionsPage() {
     seen.current = true;
   }, [refresh]));
 
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="transactions" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
 

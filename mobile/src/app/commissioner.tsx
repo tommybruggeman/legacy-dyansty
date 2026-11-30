@@ -12,7 +12,7 @@ import { colors } from '../lib/theme';
 // The commissioner's tools in the app. Drafts, the FA auction and season rollover stay on the website.
 export default function Commissioner() {
   const { data, error, loading, reload, refresh } = useApi<CommishHome>('/commissioner');
-  if (loading && !data) return <Loading />;
+  if (loading && !data) return <Loading label="commissioner tools" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
   return (
