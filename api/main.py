@@ -22,6 +22,7 @@ from league_ai import screenshots
 from api import gm_moves
 from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
 from season_engine import SeasonResolver
+from services import matchups_view
 from services.season_rollover_owner_ui import OwnerRolloverDecisionError, OwnerRolloverDecisionService
 
 app = FastAPI(title="Legacy API")
@@ -775,15 +776,7 @@ def _add_card_projections(client: Client, user: Any, result: dict[str, Any]) -> 
     week = result["week"]
 
     def load() -> list[dict[str, Any]]:
-        rows = league.sleeper.get(f"league/{ctx['sleeper_id']}/matchups/{week}", ttl=league.LIVE_TTL) or []
-        sides = []
-        for row in rows:
-            points = row.get("players_points") or {}
-            starters = [str(pid) for pid in row.get("starters") or [] if pid and str(pid) != "0"]
-            sides.append({"roster_id": row.get("roster_id"), "players": [{"player_id": pid, "points": float(points.get(pid) or 0)} for pid in starters]})
-        info = teams.player_info(client, [p["player_id"] for side in sides for p in side["players"]])
-        box_score_mod.add_projections(client, ctx, week, False, {"teams": sides}, info)
-        return sides
+        return box_score_mod.week_sides(client, ctx, week)
 
     # League-wide and the same for every owner: one scoring pass per live refresh window, shared by all.
     sides = cache.cached(("card_proj", ctx["sleeper_id"], ctx["season"], week), CARD_PROJ_TTL, load)
@@ -801,6 +794,9 @@ def _add_card_projections(client: Client, user: Any, result: dict[str, Any]) -> 
         if all(pair):
             game["win_chance"] = nfl_live.win_chance([{**side, "score": team.get("score")} for team, side in zip(game["teams"], pair)], False)
         game["next_kickoff"] = min(kicks) if kicks else None
+    # Weekly ranks by projected final from the first kickoff; "locked" once nobody can pass or fall below (Tommy, 2026-11-29)
+    matchups_view.apply_projected_ranks(result["games"], box_score_mod.rank_sides(sides))
+    result["summary"] = matchups_view.week_summary(result["games"])
 
 
 def _season_context(client: Client, user: Any) -> dict[str, Any]:

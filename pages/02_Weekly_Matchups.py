@@ -24,7 +24,7 @@ from services.app_context import (
     last_scored_week,
     resolve_my_team,
 )
-from services.matchups_view import box_score_html, build_games, matchup_cards_html, playoff_html
+from services.matchups_view import apply_projected_ranks, box_score_html, build_games, matchup_cards_html, playoff_html
 
 
 ICON = Path(__file__).resolve().parents[1] / "assets" / "page_icon.png"
@@ -638,6 +638,54 @@ div[data-testid="stSelectbox"] > div > div {
     background: transparent;
 
     border-color: transparent;
+}
+
+.mm-rank-wrap {
+    display: flex;
+
+    flex-direction: column;
+
+    align-items: center;
+
+    margin: 0 auto;
+}
+
+.mm-rank-proj {
+    font-size: .5rem;
+
+    font-weight: 800;
+
+    letter-spacing: .05em;
+
+    text-transform: uppercase;
+
+    color: var(--muted);
+
+    margin-top: 1px;
+}
+
+.mm-rank.is-proj {
+    background: transparent;
+
+    border: 1.5px dashed rgba(255,255,255,.22);
+
+    box-sizing: border-box;
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content: center;
+
+    line-height: 1;
+}
+
+.mm-rank.top5.is-proj {
+    background: rgba(226,188,91,.08);
+
+    border: 2px solid var(--gold);
+
+    color: var(--gold);
 }
 
 .mm-rank.top5 {
@@ -1443,6 +1491,28 @@ def load_box_score_cached(
     )
 
 
+@st.cache_data(
+    ttl=15,
+    show_spinner=False,
+)
+def load_rank_sides_cached(
+    app_league_id: str,
+    sleeper_league_id: str,
+    season: int,
+    week: int,
+) -> dict:
+    """Each team's projected final and how many starters are left, for the
+    weekly ranks by projected final (same numbers as the app)."""
+    from api import box_score
+
+    sides = box_score.week_sides(
+        sb,
+        {"season": int(season), "league_id": app_league_id, "sleeper_id": sleeper_league_id},
+        int(week),
+    )
+    return box_score.rank_sides(sides)
+
+
 def _render_box_score(games: list, week: int) -> None:
     my_roster_id = _my_roster_id()
     labels = {
@@ -1666,6 +1736,24 @@ def _matchups_body() -> None:
                 )
             except Exception:
                 week_is_final = False
+
+            # Live weeks: weekly ranks by projected final from the first
+            # kickoff, "proj" until a rank is locked (same rule as the app).
+            if not week_is_final:
+                try:
+                    apply_projected_ranks(
+                        games,
+                        load_rank_sides_cached(
+                            str(league_id),
+                            SLEEPER_LEAGUE_ID,
+                            int(ACTIVE_SEASON.season),
+                            int(selected_week),
+                        ),
+                    )
+                except Exception as exc:
+                    print(f"WEB_MATCHUP_RANKS_ERROR {type(exc).__name__}", flush=True)
+            else:
+                apply_projected_ranks(games, {}, is_final=True)
 
 
             cards = matchup_cards_html(

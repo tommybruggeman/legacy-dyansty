@@ -272,7 +272,8 @@ export type Standings = { weeks_played: number; playoff_teams: number; rows: Sta
 export type MatchupTeam = {
   roster_id: number; name: string; score: number; rank: number; top5: boolean; projected?: number | null;
   avatar?: string | null; record?: string; playing?: number; to_play?: number;
-  ranked?: boolean; // the weekly rank shows only once a team has 50+ points that week
+  ranked?: boolean; // the weekly rank shows from the first kickoff of the week (ranked by projected final)
+  locked?: boolean; // the rank can no longer change: solid circle, no "proj" mark (Tommy, 2026-11-29)
 };
 export type Game = { matchup_id: number; teams: [MatchupTeam, MatchupTeam]; win_chance?: [number, number] | null; next_kickoff?: string | null };
 export type Matchups = {

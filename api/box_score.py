@@ -72,6 +72,33 @@ def week_kickoffs(client: Any, season: int, week: int) -> dict[str, datetime]:
     return home.kickoffs(nfl)
 
 
+def week_sides(client: Any, ctx: dict[str, Any], week: int) -> list[dict[str, Any]]:
+    """Every team's starters this week with live projections and game status, and each side's projected
+    total (the game cards and the projected weekly ranks; app and website share it). ctx needs season and sleeper_id."""
+    rows = league.sleeper.get(f"league/{ctx['sleeper_id']}/matchups/{week}", ttl=league.LIVE_TTL) or []
+    sides = []
+    for row in rows:
+        points = row.get("players_points") or {}
+        starters = [str(pid) for pid in row.get("starters") or [] if pid and str(pid) != "0"]
+        sides.append({"roster_id": row.get("roster_id"), "players": [{"player_id": pid, "points": float(points.get(pid) or 0)} for pid in starters]})
+    info = teams.player_info(client, [p["player_id"] for side in sides for p in side["players"]])
+    add_projections(client, ctx, week, False, {"teams": sides}, info)
+    return sides
+
+
+def rank_sides(sides: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """roster_id -> what services.matchups_view.apply_projected_ranks needs from week_sides."""
+    out = {}
+    for side in sides:
+        if side.get("roster_id") is None:
+            continue
+        statuses = [p.get("status") for p in side["players"]]
+        out[int(side["roster_id"])] = {"projected": side.get("projected"),
+                                       "left": sum(s in ("waiting", "playing") for s in statuses),
+                                       "started": sum(s in ("playing", "final") for s in statuses)}
+    return out
+
+
 def add_projections(client: Any, ctx: dict[str, Any], week: int, final: bool, result: dict[str, Any], info: dict[str, dict[str, Any]]) -> None:
     """Each starter's and bench player's projection, game status and weekly position rank, plus each side's
     projected total (starters only). The bench is sorted by pregame projection, highest first.
