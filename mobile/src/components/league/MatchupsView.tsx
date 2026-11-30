@@ -97,7 +97,7 @@ const isRanked = (t: MatchupTeam) => t.ranked ?? t.score >= 50;
 function TeamRow({ team, state, isMe, winner, showRanks, weekFinal }: {
   team: MatchupTeam; state: 'pre' | 'live' | 'final'; isMe: boolean; winner: number | null; showRanks: boolean; weekFinal: boolean;
 }) {
-  // While the week is live: a team whose starters are all finished shows "done" (and "rank locked" once nobody can pass it).
+  // While the week is live: a team whose starters are all finished gets a dark gold FINAL tag under its score (Tommy, 2026-11-30, option D).
   const teamDone = !weekFinal && team.playing === 0 && team.to_play === 0 && team.locked != null;
   const lost = winner != null && winner !== team.roster_id;
   const ranked = isRanked(team);
@@ -131,7 +131,7 @@ function TeamRow({ team, state, isMe, winner, showRanks, weekFinal }: {
           <Text style={[styles.score, state === 'pre' && styles.scorePre]}>{team.score.toFixed(2)}</Text>
           {winner === team.roster_id ? <Text style={styles.winArrow}>◀</Text> : null}
         </View>
-        {teamDone ? <Text style={styles.done}>{team.locked ? 'done · rank locked' : 'done'}</Text>
+        {teamDone ? <Text style={styles.finalTag}>FINAL</Text>
           : state !== 'final' && team.projected != null ? <Text style={styles.proj}>proj {team.projected.toFixed(1)}</Text> : null}
       </View>
     </View>
@@ -172,7 +172,8 @@ const styles = StyleSheet.create({
   scorePre: { opacity: 0.4 },
   winArrow: { color: colors.text, fontSize: 10 },
   proj: { color: colors.muted, fontSize: 10.5, fontWeight: '600', opacity: 0.55, marginTop: 1 },
-  done: { color: colors.live, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.3, marginTop: 1 },
+  // Same dark gold as the YOU tag.
+  finalTag: { color: colors.gold, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.2, backgroundColor: '#2A2A1A', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, overflow: 'hidden', marginTop: 3 },
   badge: { fontSize: 11, fontWeight: '800', letterSpacing: 1, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, overflow: 'hidden' },
   liveBadge: { color: colors.live, backgroundColor: '#163626' },
   finalBadge: { color: colors.muted, backgroundColor: colors.row },
