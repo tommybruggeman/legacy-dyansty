@@ -27,15 +27,25 @@ function failure(status: number, body: any): Error {
 
 // Calls the Legacy API as the signed-in owner. The server checks the token
 // and reads as that owner, so the database rules still apply.
+// A read that hangs (the phone went to sleep mid-request, or the signal dropped) gives up after this long,
+// so it can never hold a page on old numbers until iOS times it out a minute later.
+const GET_TIMEOUT_MS = 15_000;
+
 export async function apiGet<T>(path: string): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error('Sign in required.');
 
-  const response = await reach(() => fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } }));
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw failure(response.status, body);
-  return body as T;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), GET_TIMEOUT_MS);
+  try {
+    const response = await reach(() => fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: stop.signal }));
+    const body = await response.json().catch(() => null);
+    if (!response.ok) throw failure(response.status, body);
+    return body as T;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Sends a change (POST or DELETE) as the signed-in owner.
@@ -90,28 +100,46 @@ export async function apiStream<E>(path: string, body: unknown, onEvent: (event:
 // phone), then refresh quietly in the background. Cleared on sign out.
 // Bump CACHE_VERSION when a response changes shape, so an app update never
 // draws an old saved copy with the new screen.
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9'; // v9: each copy carries the time it was loaded
 const CACHE_PREFIX = 'api:';
-const memory = new Map<string, unknown>();
+type Saved = { at: number; value: unknown };
+const memory = new Map<string, Saved>();
 
 function remember(path: string, value: unknown) {
-  memory.set(path, value);
-  AsyncStorage.setItem(CACHE_PREFIX + CACHE_VERSION + path, JSON.stringify(value)).catch(() => undefined);
+  const saved: Saved = { at: Date.now(), value };
+  memory.set(path, saved);
+  AsyncStorage.setItem(CACHE_PREFIX + CACHE_VERSION + path, JSON.stringify(saved)).catch(() => undefined);
 }
 
-async function recall<T>(path: string): Promise<T | null> {
-  if (memory.has(path)) return memory.get(path) as T;
+async function recall(path: string): Promise<Saved | null> {
+  const kept = memory.get(path);
+  if (kept) return kept;
   try {
-    const saved = await AsyncStorage.getItem(CACHE_PREFIX + CACHE_VERSION + path);
-    if (saved) {
-      const value = JSON.parse(saved) as T;
-      memory.set(path, value);
-      return value;
+    const raw = await AsyncStorage.getItem(CACHE_PREFIX + CACHE_VERSION + path);
+    const saved = raw ? (JSON.parse(raw) as Saved) : null;
+    if (saved && typeof saved.at === 'number') {
+      memory.set(path, saved);
+      return saved;
     }
   } catch {
     // A bad saved copy just means a normal load.
   }
   return null;
+}
+
+// Live scores: a saved copy of a page with games in progress that is older than this is not drawn first
+// (opening the app, tapping the lock screen widget, or coming back to a page). The page waits for the
+// fresh numbers instead, and only falls back to the saved copy if they take longer than HOLD_MS.
+const LIVE_SAVED_MS = 30_000;
+const HOLD_MS = 2_500;
+function looksLive(value: any): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (value.phase === 'game_day' || value.phase === 'playoffs') return true; // Home
+  if (value.is_final === false) return true; // Matchups, box scores
+  return value.week?.is_final === false; // team pages
+}
+function tooOldToShow(saved: Saved | undefined | null): boolean {
+  return !!saved && Date.now() - saved.at > LIVE_SAVED_MS && looksLive(saved.value);
 }
 
 export async function clearApiCache() {
@@ -134,10 +162,21 @@ export function prefetch(paths: string[]) {
 
 // Pull to refresh: every useApi on the page you're looking at (including the cards inside it) signs up
 // while that page is in view, so one pull reloads everything on it, not just the page's main call.
-const onPage = new Set<() => Promise<void>>();
-export async function refreshPage() {
-  await Promise.all([...onPage].map((reload) => reload()));
+const onPage = new Set<(back?: boolean) => Promise<void>>();
+export async function refreshPage(back = false) {
+  await Promise.all([...onPage].map((reload) => reload(back)));
 }
+
+// Coming back to the app (from the background, the lock screen widget or Face ID) reloads every call on the
+// page in view straight away, live or not, so nothing waits for the next tick or a pull.
+let wasAway = false;
+AppState.addEventListener('change', (state) => {
+  if (state === 'background') wasAway = true;
+  if (state === 'active' && wasAway) {
+    wasAway = false;
+    refreshPage(true);
+  }
+});
 
 // How often a page with live games re-fetches while it's open (one number for every live page).
 // The server rebuilds live points every few seconds from our own watcher, so 5 s keeps the page right behind it.
@@ -154,16 +193,27 @@ export function setLoadReporter(fn: (path: string, ms: number, failed?: string) 
 }
 
 export function useApi<T>(path: string, refreshEvery = 0) {
-  const [data, setData] = useState<T | null>(() => (memory.get(path) as T | undefined) ?? null);
+  const first = () => {
+    const saved = memory.get(path);
+    return saved && !tooOldToShow(saved) ? (saved.value as T) : null;
+  };
+  const [data, setData] = useState<T | null>(first);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(!memory.has(path));
+  const [loading, setLoading] = useState(() => first() == null);
   const shown = useRef<T | null>(data); // what is on screen now, to skip redraws that change nothing
   shown.current = data;
 
-  const busy = useRef(false); // a slow answer never stacks a second quiet refresh behind it
-  const load = useCallback(async (quiet = false) => {
-    if (quiet && busy.current) return;
-    busy.current = true;
+  // Every load is numbered, and an answer older than one already drawn is dropped, so a slow request
+  // from before the phone slept can never paint over newer scores.
+  const sent = useRef(0);
+  const drawn = useRef(0);
+  const since = useRef(0); // when the newest unanswered load went out (0 = none)
+  // quiet = no spinner. Timer ticks (now = false) skip while a load is out, so they never stack; opening a page,
+  // coming back to the app and pulls (now = true) always send. fallback = saved copy to show if this load fails.
+  const load = useCallback(async (quiet = false, now = false, fallback?: T) => {
+    if (!now && since.current && Date.now() - since.current < GET_TIMEOUT_MS) return;
+    const mine = ++sent.current;
+    since.current = Date.now();
     if (!quiet) setLoading(true);
     const started = Date.now();
     try {
@@ -175,6 +225,8 @@ export function useApi<T>(path: string, refreshEvery = 0) {
           // timing is a nice-to-have
         }
       }
+      if (mine < drawn.current) return;
+      drawn.current = mine;
       // A refresh that brings back the same thing changes nothing on screen, so skip the redraw (live pages
       // poll every few seconds, and a whole bracket or roster redrawing mid-scroll or mid-tab-switch stutters).
       const same = shown.current != null && JSON.stringify(shown.current) === JSON.stringify(value);
@@ -182,68 +234,82 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       if (!same) setData(value);
       setError(null);
     } catch (e: any) {
-      if (!quiet) setError(e?.message ?? 'Something went wrong.');
+      if (fallback != null && shown.current == null) setData(fallback);
+      else if (!quiet) setError(e?.message ?? 'Something went wrong.');
       try {
         loadReporter?.(path, Date.now() - started, String(e?.message ?? 'error'));
       } catch {
         // timing is a nice-to-have
       }
     } finally {
-      busy.current = false;
+      if (mine === sent.current) since.current = 0;
       if (!quiet) setLoading(false);
     }
   }, [path]);
 
   useEffect(() => {
     let live = true;
-    recall<T>(path).then((saved) => {
+    let hold: ReturnType<typeof setTimeout> | null = null;
+    recall(path).then((saved) => {
       if (!live) return;
-      if (saved) {
-        setData(saved);
+      if (saved && !tooOldToShow(saved)) {
+        setData(saved.value as T);
         setLoading(false);
-      } else {
-        setData(null);
+        load(true, true);
+        return;
       }
-      load(!!saved);
+      // Nothing saved, or old live scores: wait for the fresh page (old scores only if it is slow or fails).
+      setData(null);
+      const old = (saved?.value as T | undefined) ?? undefined;
+      if (old != null) {
+        hold = setTimeout(() => {
+          if (live && shown.current == null) {
+            setData(old);
+            setLoading(false);
+          }
+        }, HOLD_MS);
+      }
+      load(false, true, old);
     });
-    return () => { live = false; };
+    return () => {
+      live = false;
+      if (hold) clearTimeout(hold);
+    };
   }, [path, load]);
 
   useFocusEffect(
     useCallback(() => {
-      const reload = () => load(true);
+      // Back in the app with live scores on screen: show the page as updating until the fresh numbers land.
+      const reload = (back?: boolean) => load(!(back && looksLive(shown.current)), true);
       onPage.add(reload);
       return () => { onPage.delete(reload); };
     }, [load]),
   );
 
-  // Live pages also catch up the moment you come back to them (another tab, or the app returning to the
-  // front), instead of showing old scores until the next tick. The first focus on a path skips it: the load above runs.
+  // Live pages also catch up the moment you come back to them from another tab, instead of showing old scores
+  // until the next tick (coming back to the app is handled above, for every page). The first focus on a path
+  // skips it: the load above runs.
   const seen = useRef<string | null>(null);
   useFocusEffect(
     useCallback(() => {
       if (!refreshEvery) return undefined;
       // Wait until the tab has finished appearing before catching up, so the refresh can't land mid-switch.
-      const catchUp = seen.current === path ? setTimeout(() => load(true), 400) : null;
+      const catchUp = seen.current === path ? setTimeout(() => load(true, true), 400) : null;
       seen.current = path;
       const timer = setInterval(() => {
         if (AppState.currentState === 'active') load(true);
       }, refreshEvery);
-      const wake = AppState.addEventListener('change', (state) => {
-        if (state === 'active') load(true);
-      });
       return () => {
         if (catchUp) clearTimeout(catchUp);
         clearInterval(timer);
-        wake.remove();
       };
     }, [load, path, refreshEvery]),
   );
 
   // Stable across renders, so screens can list it in effect dependencies.
   // reload shows the spinner (pull to refresh); refresh is silent.
-  const reload = useCallback(() => load(), [load]);
-  const refresh = useCallback(() => load(true), [load]);
+  const reload = useCallback(() => load(false, true), [load]);
+  const refresh = useCallback(() => load(true, true), [load]);
 
   return { data, error, loading, reload, refresh };
 }
