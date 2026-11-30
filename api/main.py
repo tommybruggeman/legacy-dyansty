@@ -22,6 +22,7 @@ from league_ai import screenshots
 from api import gm_moves
 from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
 from season_engine import SeasonResolver
+from services import matchups_view
 from services.season_rollover_owner_ui import OwnerRolloverDecisionError, OwnerRolloverDecisionService
 
 app = FastAPI(title="Legacy API")
@@ -194,7 +195,7 @@ def _league_context(client: Client, user: Any) -> tuple[str, dict[int, str], int
 
 def _sync_own_league(client: Client, league_id: str, sleeper_id: str) -> None:
     """Refresh the app's own scores (live watcher overlay, or the weeks the app runs itself) before any page reads
-    matchups. Shared and cached 15 s in api.own_league, so pages like Matchups and Standings never show a frozen copy."""
+    matchups. Shared and cached 5 s in api.own_league, so pages like Matchups and Standings never show a frozen copy."""
     projections.remember_league(client, league_id, sleeper_id)  # projections and ranks score with our saved rules
     try:
         season = cache.cached(("season", league_id), 600, lambda: SeasonResolver(client).get_active_season(league_id))
@@ -317,7 +318,7 @@ def send_feedback(body: Feedback, owner: tuple[Client, Any] = Depends(owner_clie
         league_id = None
     screen = usage_log.screen_name(body.screen or "/")
     client.table("app_feedback").insert({"user_id": str(user.id), "league_id": league_id, "kind": kind, "rating": rating,
-                                         "text": text or None, "screen": screen}).execute()
+                                         "text": text or None, "screen": screen}, returning="minimal").execute()  # owners can't read it back
     usage_log.save(client, user_id=str(user.id), league_id=league_id, build=None, source="app",
                    views=[{"screen": screen, "seconds": 0, "at": body.at, "kind": "feedback",
                            "detail": {"kind": kind, "rating": rating, "text": text[:110]}}])
@@ -745,7 +746,7 @@ def _add_card_owners(client: Client, league_id: str, sleeper_id: str, names: dic
                 team["record"] = f"{rec['wins']}-{rec['losses']}" + (f"-{rec['ties']}" if rec["ties"] else "")
 
 
-CARD_PROJ_TTL = 15
+CARD_PROJ_TTL = 5
 
 
 def _week_projections(client: Client, user: Any, week: int) -> dict[int, dict[str, float]]:
@@ -775,15 +776,7 @@ def _add_card_projections(client: Client, user: Any, result: dict[str, Any]) -> 
     week = result["week"]
 
     def load() -> list[dict[str, Any]]:
-        rows = league.sleeper.get(f"league/{ctx['sleeper_id']}/matchups/{week}", ttl=league.LIVE_TTL) or []
-        sides = []
-        for row in rows:
-            points = row.get("players_points") or {}
-            starters = [str(pid) for pid in row.get("starters") or [] if pid and str(pid) != "0"]
-            sides.append({"roster_id": row.get("roster_id"), "players": [{"player_id": pid, "points": float(points.get(pid) or 0)} for pid in starters]})
-        info = teams.player_info(client, [p["player_id"] for side in sides for p in side["players"]])
-        box_score_mod.add_projections(client, ctx, week, False, {"teams": sides}, info)
-        return sides
+        return box_score_mod.week_sides(client, ctx, week)
 
     # League-wide and the same for every owner: one scoring pass per live refresh window, shared by all.
     sides = cache.cached(("card_proj", ctx["sleeper_id"], ctx["season"], week), CARD_PROJ_TTL, load)
@@ -801,6 +794,9 @@ def _add_card_projections(client: Client, user: Any, result: dict[str, Any]) -> 
         if all(pair):
             game["win_chance"] = nfl_live.win_chance([{**side, "score": team.get("score")} for team, side in zip(game["teams"], pair)], False)
         game["next_kickoff"] = min(kicks) if kicks else None
+    # Weekly ranks by projected final from the first kickoff; "locked" once nobody can pass or fall below (Tommy, 2026-11-29)
+    matchups_view.apply_projected_ranks(result["games"], box_score_mod.rank_sides(sides))
+    result["summary"] = matchups_view.week_summary(result["games"])
 
 
 def _season_context(client: Client, user: Any) -> dict[str, Any]:
@@ -1016,7 +1012,7 @@ def _team_weeks(client: Client, ctx: dict[str, Any], roster_id: int | None) -> l
     return cache.cached(("team_weeks", sid, ctx["season"], roster_id), 600, load)["weeks"]
 
 
-TEAM_WEEK_TTL = 15
+TEAM_WEEK_TTL = 5
 
 
 def _team_week(client: Client, ctx: dict[str, Any], roster_id: int | None, pick: int | None = None) -> dict[str, Any] | None:
@@ -1284,6 +1280,26 @@ def commissioner_activity_session(key: str, days: int = Query(60, ge=1, le=365),
     s.pop("user_id", None)
     s["frames"] = [{"at": f["at"], "url": urls.get(f["path"])} for f in s["frames"] if urls.get(f["path"])]
     return s
+
+
+@app.get("/commissioner/activity/backdrop")
+def commissioner_activity_backdrop(page: str, days: int = Query(60, ge=1, le=365), authorization: str = Header(default=""),
+                                   owner_auth: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
+    """Real pictures of one page for the heat map (from replays), as short-lived links signed as the viewer."""
+    from api import usage_console
+    client, user = owner_auth
+    ctx = _activity_viewer(client, user)
+    rows, _, _ = _activity_data(client, ctx["league_id"], days)
+    b = usage_console.backdrops(rows, page)
+    paths = b["screen"] + ([b["page"]["path"]] if b["page"] else [])
+    try:
+        urls = usage_console.sign_frames(authorization.partition(" ")[2], paths)
+    except Exception as exc:
+        print(f"REPLAY_SIGN_FAILED {type(exc).__name__}", flush=True)
+        urls = {}
+    page_shot = b["page"]
+    return {"screen": [urls[p] for p in b["screen"] if urls.get(p)],
+            "page": {"url": urls[page_shot["path"]], "screens": page_shot["screens"]} if page_shot and urls.get(page_shot["path"]) else None}
 
 
 class ActivityReport(BaseModel):

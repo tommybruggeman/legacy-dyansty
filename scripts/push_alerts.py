@@ -4,7 +4,7 @@ everything due straight to Apple (api.alerts.deliver).
 Producers, each safe to run again and again (every alert has a key, so it is queued once per owner):
   game day   lineup problems (IR/suspended/bye starter, empty slot) from 24 hours before the game, a starter ruled out
              as soon as we see it, and "inactive" 30 minutes before kickoff
-  results    each owner's score once the week's last NFL game is over (playoff rounds when the round ends)
+  results    each owner's score as soon as our feed sees the week's last NFL game end (playoff rounds when the round ends)
   waivers    one line to everyone after a waiver run
   deadlines  taxi pick after the rookie draft and 24 hours before the season, team option 7 days and 24 hours before
              the rollover deadline, trade deadline 7 days and 12 hours out
@@ -42,8 +42,10 @@ OUT = {"out"}
 OFF_ROSTER = {"ir": "on IR", "sus": "suspended", "pup": "on PUP", "nfi": "on NFI", "na": "not active"}
 NOT_HEALTHY = OUT | set(OFF_ROSTER) | {"doubtful"}
 INACTIVE_LEAD = timedelta(minutes=35)
+UPGRADE_LEAD = timedelta(minutes=80)   # inactives come out ~90 minutes before kickoff
 LINEUP_LEAD = timedelta(hours=24)
 GAME_LENGTH = timedelta(hours=4)
+BACKSTOP = timedelta(hours=6)
 RECENT = timedelta(days=3)
 
 
@@ -70,6 +72,9 @@ class League:
         self.sid = season.sleeper_league_id
         self.sleeper_league = (league.sleeper.get(f"league/{self.sid}") or {}) if self.sid else {}
         self.name = _text(self.sleeper_league.get("name")) or "Legacy Dynasty"
+        from api import game_week
+        game_week.remember(client)  # our own game week: it moves on when the week's last game ends
+        self.final_week = (game_week.state(client, self.season) or {}).get("last_final")
         self.week = league.current_week()
         teams = client.table("league_teams").select("id,sleeper_roster_id,owner_name,team_name").eq("league_id", league_id).execute().data or []
         self.roster_of = {str(t["id"]): _int(t.get("sleeper_roster_id")) for t in teams}
@@ -132,7 +137,7 @@ def fresh_statuses(ids: Iterable[str]) -> dict[str, str]:
 
 def lineup_issues(*, week: int, slots: list[str], starters: list[str | None], info: Mapping[str, Mapping[str, Any]],
                   starts: Mapping[str, datetime], now: datetime, bench: list[dict[str, Any]], status: Mapping[str, str],
-                  tz: str | None = None) -> list[tuple[alerts.Alert, datetime, datetime]]:
+                  tz: str | None = None, proj: Mapping[str, float] | None = None) -> list[tuple[alerts.Alert, datetime, datetime]]:
     """(alert, send from, stale at) for every starter problem in one lineup that hasn't kicked off yet."""
     out = []
     sunday = main_kickoff(starts)
@@ -165,6 +170,8 @@ def lineup_issues(*, week: int, slots: list[str], starters: list[str | None], in
             else:
                 out.append((alerts.ruled_out(week=week, day=alerts.day_name(kick, tz), name=name, player_id=pid,
                                              body_part=_text(meta.get("injury_body_part")) or None, sub=sub), now, kick))
+        elif proj is not None and tag not in NOT_HEALTHY and kick - now <= UPGRADE_LEAD and alerts.clear_upgrade(proj.get(pid), sub):
+            out.append((alerts.lineup_upgrade(week=week, slot=slot, name=name, player_id=pid, proj=float(proj.get(pid) or 0), sub=sub), now, kick))
     return out
 
 
@@ -183,7 +190,7 @@ def game_day(lg: League) -> None:
                   .eq("season", lg.season).lte("week", week).order("week", desc=True).execute().data or [])
     every = {p for r in rosters.values() for p in (r.get("players") or [])}
     info = teams.player_info(lg.client, every)
-    soon = [t for t in starts.values() if timedelta(0) < t - now <= INACTIVE_LEAD + timedelta(minutes=10)]
+    soon = [t for t in starts.values() if timedelta(0) < t - now <= max(INACTIVE_LEAD, UPGRADE_LEAD) + timedelta(minutes=10)]
     status = fresh_statuses([p for r in rows for p in (r.get("starters") or []) if p and p != "0"]) if soon else {}
     lineup_rows = {r.get("roster_id"): r for r in rows}
     bench_ids = set()
@@ -197,6 +204,8 @@ def game_day(lg: League) -> None:
         ids = lineups.effective(slots, saved, sleeper_starters, active) if slots else sleeper_starters
         bench = [p for p in active if p not in set(ids)]
         bench_ids |= set(bench)
+        if soon:   # starters too, for the pre-kickoff re-check
+            bench_ids |= {p for p in ids if p and p != "0"}
         plans.append((rid, ids, bench))
     proj = projections.week_projections(lg.client, lg.sid, lg.season, week, sorted(bench_ids),
                                         {p: _text(info.get(p, {}).get("position")) for p in bench_ids},
@@ -213,7 +222,7 @@ def game_day(lg: League) -> None:
                 continue
             bench.append({"player_id": p, "name": _text(meta.get("full_name")) or p, "pos": _text(meta.get("position")), "proj": proj.get(p, 0)})
         for alert, start, stale in lineup_issues(week=week, slots=slots, starters=ids, info=info, starts=starts, now=now,
-                                                 bench=bench, status=status, tz=alerts.LEAGUE_TZ.key):
+                                                 bench=bench, status=status, tz=alerts.LEAGUE_TZ.key, proj=proj if soon else None):
             if now >= start:
                 lg.send(alert, users, expires_at=stale)
 
@@ -286,8 +295,14 @@ def status_alerts(lg: League) -> None:
 
 # ---- results, playoffs ------------------------------------------------------------------------------
 
-def week_over(starts: Mapping[str, datetime], now: datetime) -> bool:
-    return bool(starts) and now >= max(starts.values()) + GAME_LENGTH
+def week_over(starts: Mapping[str, datetime], now: datetime, final_week: int | None = None, week: int = 0) -> bool:
+    """The week's last game is over: our feed says so (api.game_week), the moment it ends. Without our feed, 4 hours
+    after the last kickoff; with it but no final yet (watcher down), a 6-hour backstop so the alert still goes out."""
+    if not starts:
+        return False
+    if final_week is not None and week and week <= final_week:
+        return True
+    return now >= max(starts.values()) + (GAME_LENGTH if final_week is None else BACKSTOP)
 
 
 def results(lg: League) -> None:
@@ -296,7 +311,7 @@ def results(lg: League) -> None:
     start = int(lg.rules["playoff_week_start"])
     last = playoffs.last_week(lg.rules)
     for week in sorted({max(lg.week - 1, 1), lg.week}):
-        if week > last or not week_over(lg.kickoffs(week), lg.now):
+        if week > last or not week_over(lg.kickoffs(week), lg.now, getattr(lg, "final_week", None), week):
             continue
         raw = league.sleeper.get(f"league/{lg.sid}/matchups/{week}", ttl=300) or []
         expires = lg.now + timedelta(days=2)

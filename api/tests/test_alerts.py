@@ -294,6 +294,22 @@ class JobTests(unittest.TestCase):
         self.assertEqual(got["out:10:4"].title, "De'Von Achane is inactive")
         self.assertNotIn("lineup:10:1", got)  # 1 PM games have kicked off
 
+    def test_pre_kickoff_recheck_alerts_only_clear_upgrades(self):
+        now = at(2026, 11, 8, 15, 15)   # 70 minutes before the 4:25 game
+        got = {a.key: a for a, *_ in job.lineup_issues(
+            week=10, slots=["QB", "WR", "RB", "TE", "RB", "FLEX"], starters=["9", "1", "2", "3", "4", "0"], info=self.info,
+            starts=self.starts, now=now, bench=self.bench, status={}, tz="America/New_York", proj={"4": 7.0})}
+        self.assertEqual(got["swap:10:4"].title, "Start Tony Pollard over De'Von Achane?")
+        self.assertIn("10.9 to De'Von Achane's 7.0", got["swap:10:4"].body)
+        close = {a.key for a, *_ in job.lineup_issues(
+            week=10, slots=["QB", "WR", "RB", "TE", "RB", "FLEX"], starters=["9", "1", "2", "3", "4", "0"], info=self.info,
+            starts=self.starts, now=now, bench=self.bench, status={}, tz="America/New_York", proj={"4": 9.5})}
+        self.assertNotIn("swap:10:4", close)   # 10.9 vs 9.5 is a toss-up, no alert
+        early = {a.key for a, *_ in job.lineup_issues(
+            week=10, slots=["QB", "WR", "RB", "TE", "RB", "FLEX"], starters=["9", "1", "2", "3", "4", "0"], info=self.info,
+            starts=self.starts, now=at(2026, 11, 8, 12, 0), bench=self.bench, status={}, tz="America/New_York", proj={"4": 7.0})}
+        self.assertNotIn("swap:10:4", early)   # before the inactives are out
+
     def test_lineup_alerts_open_24_hours_before(self):
         rows = self.issues(at(2026, 11, 7, 18))
         _, start, stale = next(r for r in rows if r[0].key == "lineup:10:3")
@@ -310,6 +326,11 @@ class JobTests(unittest.TestCase):
         self.assertEqual(job.waiver_runs(tx, now), {"2026-11-15": 2})
         self.assertFalse(job.week_over({"A": at(2026, 11, 9, 20, 15)}, at(2026, 11, 9, 23, 0)))
         self.assertTrue(job.week_over({"A": at(2026, 11, 9, 20, 15)}, at(2026, 11, 10, 0, 20)))
+        # Our feed saw week 10's last game end: out right away, even before the 4-hour mark.
+        self.assertTrue(job.week_over({"A": at(2026, 11, 9, 20, 15)}, at(2026, 11, 9, 23, 0), final_week=10, week=10))
+        # Our feed is running but hasn't seen it end: wait (6-hour backstop instead of 4).
+        self.assertFalse(job.week_over({"A": at(2026, 11, 9, 20, 15)}, at(2026, 11, 10, 0, 20), final_week=9, week=10))
+        self.assertTrue(job.week_over({"A": at(2026, 11, 9, 20, 15)}, at(2026, 11, 10, 2, 20), final_week=9, week=10))
 
     def test_fits_is_the_lineup_rule(self):
         self.assertEqual(alerts.best_sub("FLEX", self.bench, lineups.fits)["name"], "Jauan Jennings")

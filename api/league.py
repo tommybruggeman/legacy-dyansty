@@ -8,7 +8,7 @@ import pandas as pd
 from api import playoffs, sleeper
 from season_engine import SeasonResolver
 from services.app_context import _aggregate_standings, _standings_rank, as_number, STANDINGS_SORT
-from services.matchups_view import build_games, week_summary
+from services.matchups_view import apply_projected_ranks, build_games, week_summary
 from services.standings_rules import last_completed_week, score_week
 
 PLAYOFF_TEAMS = 4
@@ -61,6 +61,11 @@ def roster_names(client: Any, league_id: str, sleeper_id: str) -> dict[int, str]
 
 
 def last_scored_week(sleeper_id: str) -> int:
+    """The newest final week: ours (api.game_week, the moment the week's last game ends); Sleeper's only as a fallback."""
+    from api import game_week
+    ours = game_week.state()
+    if ours:
+        return min(int(ours["last_final"]), 25)
     try:
         league = sleeper.get(f"league/{sleeper_id}")
     except Exception:
@@ -73,6 +78,11 @@ def last_scored_week(sleeper_id: str) -> int:
 
 
 def current_week() -> int:
+    """The week being played: ours (api.game_week, moves on when the last game of a week ends); Sleeper's as a fallback."""
+    from api import game_week
+    ours = game_week.state()
+    if ours:
+        return max(1, min(int(ours["current"]), 25))
     try:
         week = int((sleeper.get("state/nfl") or {}).get("week") or 1)
     except Exception:
@@ -192,6 +202,8 @@ def matchups(sleeper_id: str, names: dict[int, str], week: int, my_roster_id: in
     final = week <= last_scored_week(sleeper_id)
     rows = sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=86400 if final else LIVE_TTL) or []
     games = build_games(rows, names)
+    if final:  # every rank shows and is locked; live weeks are re-ranked by projection in api.main
+        apply_projected_ranks(games, {}, is_final=True)
     summary = week_summary(games)
     return {
         "week": week,

@@ -456,3 +456,21 @@ class JobTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_trade_graded_on_lineup_points_added():
+    from league_ai.learning import grade, replacement_levels, replacement_ranks
+
+    ranks = replacement_ranks(["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "BN"], 10)
+    assert ranks == {"QB": 10, "RB": 24, "WR": 24, "TE": 11}
+    levels = replacement_levels({str(i): float(i) for i in range(40)}, {str(i): "WR" for i in range(40)}, {"WR": 24})
+    assert levels == {"WR": 16.0}   # the 24th best of 0..39
+    pred = {"kind": "trade", "verdict": "accept", "week": 5, "horizon_weeks": 1,
+            "pick": [{"sleeper_id": "star", "position": "WR"}],
+            "over": [{"sleeper_id": "a", "position": "WR"}, {"sleeper_id": "b", "position": "WR"}]}
+    pts = {"star": 25.0, "a": 12.0, "b": 13.0}
+    pts["b"] = 14.0   # raw: 25 vs 26, the 2-for-1 "wins"
+    assert grade(pred, lambda sid, w: pts[sid])["correct"] is False
+    added = grade(pred, lambda sid, w: pts[sid], lambda pos, w: 10.0)
+    assert added["correct"] is True and added["pick_points"] == 15.0 and added["over_points"] == 6.0
+    assert added["result"]["raw_over_points"] == 26.0
