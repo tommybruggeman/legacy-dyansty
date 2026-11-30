@@ -7,6 +7,7 @@ import { ErrorState, Loading } from '../components/ScreenState';
 import { Back, Card, Note, Pill, Pos, Row, Screen, Title, money, ui } from '../components/ui';
 import { type Player, type TeamPage, apiSend, useApi } from '../lib/api';
 import { colors } from '../lib/theme';
+import { playerPath } from '../lib/playerPath';
 
 const confirm = (message: string) =>
   Platform.OS === 'web'
@@ -68,7 +69,7 @@ export default function InjuredReserve() {
       <Card title="IR · 1 spot" right="counts half salary" gold>
         {current ? (
           <>
-            <Row first onPress={() => router.push(`/player/${current.player_id}`)}>
+            <Row first onPress={() => router.push(playerPath(current.player_id, current.name))}>
               <Pos label={current.pos} />
               <View style={ui.flex}>
                 <Text style={ui.name}>{current.name}</Text>

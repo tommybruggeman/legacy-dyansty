@@ -10,6 +10,7 @@ import { Back, Screen, firstName, teamLabel } from '../../../components/ui';
 import { type BoxPlayer, type BoxScore, LIVE_POLL_MS, useApi } from '../../../lib/api';
 import { teamColors } from '../../../lib/nflColors';
 import { colors } from '../../../lib/theme';
+import { playerPath } from '../../../lib/playerPath';
 
 export { ScreenError as ErrorBoundary } from '../../../components/ScreenState';
 
@@ -154,7 +155,7 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
     <View style={[styles.half, right && styles.halfRight, bench && styles.halfBench, lift, !first && styles.divider, right ? { borderRightWidth: 4, borderRightColor: edge ?? 'transparent' } : { borderLeftWidth: 4, borderLeftColor: edge ?? 'transparent' }]}>
       {tint ? <LinearGradient colors={tint as [string, string]} start={{ x: right ? 1 : 0, y: 0 }} end={{ x: right ? 0.2 : 0.8, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[styles.info, right && styles.infoRight, held && styles.heldDim]}>
-        <Pressable onPress={() => router.push(`/player/${p.player_id}`)} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
+        <Pressable onPress={() => router.push(playerPath(p.player_id, p.name))} hitSlop={4} style={[styles.nameWrap, right && styles.nameWrapRight]}>
           {/* Whole name, shrunk to fit beside its tags instead of cut off with "..." (Tommy, 2026-11-30) */}
           <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{shortName(p.name)}</Text>
           {p.team ? <TeamChip team={p.team} /> : null}
@@ -268,7 +269,7 @@ function Breakdown({ player, onClose }: { player: BoxPlayer | null; onClose: () 
             )}
             {player.proj != null ? <Text style={styles.bEmpty}>Projected {player.proj.toFixed(1)} before kickoff{player.rank ? ` · ${player.rank} this week` : ''}</Text> : null}
             <View style={styles.sheetActions}>
-              <Pressable onPress={() => { onClose(); router.push(`/player/${player.player_id}`); }} hitSlop={6}>
+              <Pressable onPress={() => { onClose(); router.push(playerPath(player.player_id, player.name)); }} hitSlop={6}>
                 <Text style={styles.sheetLink}>Player page ›</Text>
               </Pressable>
               <Pressable onPress={onClose} hitSlop={6}>

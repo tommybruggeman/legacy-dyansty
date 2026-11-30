@@ -9,6 +9,7 @@ import { PlayerFace } from '../PlayerFace';
 import { LineupSheet, type Picking, SlotChip } from './LineupSheet';
 import { PointsChip } from './PointsChips';
 import { Card, Note, Pill, Row, SwipeTabs, firstName, money, ordinal, record, ui } from '../ui';
+import { playerPath } from '../../lib/playerPath';
 
 const TABS = ['Roster', 'Contracts', 'Picks'] as const;
 
@@ -245,7 +246,7 @@ function PlayerRow({ p, first, showSlot, chip, onEmpty, w, season }: { p: Player
   const ruledOut = waiting && ruledOutTag(injury);
   return (
     // A hurt player opens straight to the Health section of his page.
-    <Pressable onPress={() => go(injury ? `/player/${p.player_id}?section=health` : `/player/${p.player_id}`)}>
+    <Pressable onPress={() => go(playerPath(p.player_id, p.name, injury ? 'health' : undefined))}>
       <View style={[styles.prow, first && styles.prowFirst, live && styles.prowLive, ruledOut && styles.prowOut]}>
         <View style={styles.pmain}>
           {waiting && !ruledOut && isValidElement(chip) ? cloneElement(chip as ReactElement<{ waiting?: boolean }>, { waiting: true }) : chip}
@@ -423,7 +424,7 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
           <Card style={styles.half}>
             <Text style={styles.eyebrow}>TAXI</Text>
             {taxi.length ? taxi.map((p) => (
-              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(`/player/${p.player_id}`)} hitSlop={4}>
+              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(playerPath(p.player_id, p.name))} hitSlop={4}>
                 <Text style={ui.name} numberOfLines={1}>{p.name}</Text>
                 <Text style={ui.sub}>{p.pos} · {money(p.salary)} cap</Text>
               </Pressable>
@@ -432,7 +433,7 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
           <Card style={styles.half}>
             <Text style={styles.eyebrow}>IR</Text>
             {ir.length ? ir.map((p) => (
-              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(`/player/${p.player_id}`)} hitSlop={4}>
+              <Pressable key={p.player_id} style={styles.mini} onPress={() => go(playerPath(p.player_id, p.name))} hitSlop={4}>
                 <Text style={ui.name} numberOfLines={1}>{p.name}</Text>
                 <Text style={ui.sub}>{p.pos} · {money(p.salary)}</Text>
               </Pressable>
@@ -484,7 +485,7 @@ function ContractsTab({ team }: { team: TeamPage }) {
           const tag = p.designation === 'taxi' ? 'T' : p.designation === 'ir' ? 'IR' : p.is_rookie ? 'R' : null;
           const left = Math.max(p.years_left, 1);
           return (
-            <Row key={p.player_id} first={i === 0} onPress={() => go(`/player/${p.player_id}`)}>
+            <Row key={p.player_id} first={i === 0} onPress={() => go(playerPath(p.player_id, p.name))}>
               <Face p={p} label={p.pos} />
               <View style={ui.flex}>
                 <View style={styles.nameLine}>
