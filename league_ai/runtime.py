@@ -31,6 +31,7 @@ from league_ai.tools import ToolRegistry
 from league_ai.tools.history import history_tools, pack_history_summary
 from league_ai.tools.nfl import NflData, build_registry
 from league_ai.tools.outside_league import outside_league_tools
+from league_ai.tools.team_news import team_news_tools
 from league_ai.usage import record as record_usage, row_from_trace, usage_row
 
 
@@ -67,6 +68,7 @@ TOOL_STATUS = {
     "get_pickup_odds": "Simulating the season with him on your roster",
     "get_matchup_odds": "Working out your odds to win this week",
     "get_outside_league": "Pulling up that league from Sleeper",
+    "get_team_news": "Reading the latest game and postgame news",
     "read_screenshot": "Reading your screenshot",
 }
 
@@ -352,7 +354,7 @@ def chat_tools(client: Any, owner: Owner, *, state: Mapping[str, Any], rules: Ma
     return build_registry(client, league_state=state, salary_cap=rules.get("salary_cap", 225), dead_cap_pct=float(rules.get("default_dead_cap_pct", 50) or 50),
                           week_projection=week_projection,
                           extra=[*history_tools(client, owner.league_id), *owner.memory(client).tools(), *ledger.tools(), *finder,
-                                 *outside_league_tools(client, league.get("sleeper_league_id")), *(extra or [])])
+                                 *outside_league_tools(client, league.get("sleeper_league_id")), *team_news_tools(client), *(extra or [])])
 
 
 @dataclass

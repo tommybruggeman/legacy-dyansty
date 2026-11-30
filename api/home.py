@@ -8,10 +8,14 @@ calls the AI; its Front Office card shows the week's saved brief line.
 """
 from __future__ import annotations
 
+import math
+import random
+
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
+from services.matchups_view import LOCK_PER_PLAYER, LOCK_REMAINING_MULT
 from services.matchups_view import _team_points as team_points
 from services.standings_rules import TOP_FIVE_POINTS, WIN_POINTS
 
@@ -433,7 +437,6 @@ LATE_SLATE_HOUR = 16          # Sunday kickoffs from 4 PM Eastern on are the lat
 LATE_SLATE_END_HOUR = 19      # ...and before 7 PM (later is the night game)
 SHOTGUN_AFTER = timedelta(hours=1, minutes=45)  # about halftime of the late games
 SHOTGUN_WINDOWS = {"late": 10.0, "night": 7.0, "monday": 5.0}
-CEILING = 2.5                 # a big game: 2.5x what's left of a projection
 RISER_MIN_PROJ, RISER_MIN_GAMES, RISERS_SHOWN = 8.0, 2, 20
 TOP_PER_POS = 5   # Highest projected: the card shows 5 per position chip
 OUT_TAGS = {"out", "ir", "doubtful", "pup", "sus", "na", "nfi"}
@@ -494,11 +497,13 @@ def team_live(rows: list[dict[str, Any]], info: dict[str, dict[str, Any]], start
             continue
         players = lineup(row, info, starts, now)
         left = [p for p in players if p["status"] in ("waiting", "playing")]
-        rest = sum(remaining(p["status"], ((active or {}) if p["status"] == "playing" else {}).get(p["player_id"] or "")
-                             or projections.get(p["player_id"] or "", 0.0), starts.get(p["team"]), now) for p in left)
+        rests = [remaining(p["status"], ((active or {}) if p["status"] == "playing" else {}).get(p["player_id"] or "")
+                           or projections.get(p["player_id"] or "", 0.0), starts.get(p["team"]), now) for p in left]
+        rest = sum(rests)
         score = _f(team_points(row))
         out[int(rid)] = {"score": score, "left": len(left), "playing": sum(p["status"] == "playing" for p in left),
-                         "rest": round(rest, 2), "projected": round(score + rest, 1)}
+                         "rest": round(rest, 2), "projected": round(score + rest, 1),
+                         "sd": round(math.sqrt(sum(player_spread(r) ** 2 for r in rests)), 2)}
     return out
 
 
@@ -530,8 +535,35 @@ def scoreboard(games: list[dict[str, Any]], live: dict[int, dict[str, Any]], my_
 
 
 def _reach(t: dict[str, Any]) -> float:
-    """The most a team can still finish with: its score plus CEILING times what's left (its score once frozen)."""
-    return t["score"] + CEILING * t["rest"]
+    """The most a team can still finish with (its score once frozen): the same wide ceiling as the
+    Matchups rank lock, three times what's left plus 15 for each starter still to play or playing."""
+    return t["score"] + LOCK_REMAINING_MULT * t["rest"] + LOCK_PER_PLAYER * t.get("left", 0)
+
+
+LAST_CUTOFF = 2.0      # % chance to finish last; under it an owner drops off Shotgun watch (Tommy, 2026-11-29)
+LAST_SIMS = 4000
+
+
+def player_spread(rest: float) -> float:
+    """Spread of one unfinished starter's remaining points: the same fit as the matchup win chance
+    (nfl_live.win_chance, 2 x sqrt(points still projected) + 0.4)."""
+    return 2.0 * math.sqrt(max(0.0, rest)) + 0.4
+
+
+def last_odds(live: dict[int, dict[str, Any]], sims: int = LAST_SIMS) -> dict[int, float]:
+    """Each team's % chance to finish last: its score now plus a normal draw of what its unfinished
+    starters still score (projected rest, spread sd), simulated together. Free; seeded so it doesn't flicker."""
+    if not live:
+        return {}
+    rng = random.Random(7)
+    ids = list(live)
+    hits = dict.fromkeys(ids, 0)
+    for _ in range(sims):
+        # what's still to come never goes below zero (a rare fumble aside, teams don't lose points late)
+        finals = {rid: live[rid]["score"] + (max(0.0, live[rid]["rest"] + rng.gauss(0.0, 1.0) * live[rid].get("sd", 0.0))
+                                             if live[rid].get("left") else 0.0) for rid in ids}
+        hits[min(ids, key=lambda r: finals[r])] += 1
+    return {rid: round(100.0 * hits[rid] / sims, 1) for rid in ids}
 
 
 def still_alive(live: dict[int, dict[str, Any]]) -> set[int]:
@@ -547,23 +579,27 @@ def still_alive(live: dict[int, dict[str, Any]]) -> set[int]:
 
 def shotgun(live: dict[int, dict[str, Any]], names: dict[int, str], pics: dict[int, str | None], my_roster_id: int | None,
             window: float) -> dict[str, Any] | None:
-    """Who is on the can (lowest projected final) and everyone who can still finish last within `window` of them.
+    """Who is on the can (lowest projected final) and everyone else with at least a 2% chance to finish last
+    (last_odds). `window` is no longer used (kept for the call sites).
 
-    Owners who can no longer finish last (see still_alive) are left off. Locked once only one team can
-    still finish last: nobody can catch them.
+    Owners under 2%, or who can't finish last at all (still_alive), are left off; the app shows the LOCKED IN
+    card once nobody else is left. `locked` stays the strict rule: only one team can still finish last.
     """
     if len(live) < 2:
         return None
-    alive = still_alive(live)
+    sure = still_alive(live)   # can still finish last at all (wide ceiling); only these can be shown
+    odds = last_odds(live)
+    alive = {rid for rid in sure if odds.get(rid, 0.0) >= LAST_CUTOFF}
     ranked = sorted(live.items(), key=lambda kv: (kv[1]["projected"], kv[1]["score"]))
     # The lowest projected final can never be safe (anyone sure to finish under it projects lower).
     last_id, last = next((kv for kv in ranked if kv[0] in alive), ranked[0])
-    locked = alive == {last_id}
+    locked = sure == {last_id}
 
     def row(rid: int, t: dict[str, Any]) -> dict[str, Any]:
         return {"roster_id": rid, "name": names.get(rid) or f"Roster {rid}", "avatar": pics.get(rid), "is_me": rid == my_roster_id,
                 "score": t["score"], "projected": t["projected"], "left": t["left"], "playing": t["playing"],
-                "frozen": t["left"] == 0, "gap": round(t["projected"] - last["projected"], 1)}
+                "frozen": t["left"] == 0, "gap": round(t["projected"] - last["projected"], 1),
+                "chance": odds.get(rid)}
 
     if locked:  # the closest escapes, by final score
         escapes = sorted((row(rid, t) for rid, t in live.items() if rid != last_id), key=lambda o: o["score"])
@@ -590,8 +626,9 @@ def shotgun(live: dict[int, dict[str, Any]], names: dict[int, str], pics: dict[i
         "window": window,
         "locked": False,
         "last": lr,
-        "danger": [o for o in others if o["gap"] <= window][:5],
-        "safe": [o for o in others if o["gap"] > window][:2],
+        # Everyone still at 2%+ to finish last (the old fixed points window is gone; Tommy, 2026-11-29)
+        "danger": others[:5],
+        "safe": [],
         "needs": needs,
     }
 

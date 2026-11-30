@@ -127,48 +127,59 @@ def test_bottom_mode_by_day_and_late_games():
 
 
 def _live(score, rest, left, playing=0):
-    return {"score": score, "rest": rest, "left": left, "playing": playing, "projected": round(score + rest, 1)}
+    sd = round((home.player_spread(rest / left) * left ** 0.5) if left else 0.0, 2)
+    return {"score": score, "rest": rest, "left": left, "playing": playing, "projected": round(score + rest, 1), "sd": sd}
 
 
-def test_shotgun_window_and_needs():
-    live = {1: _live(61.2, 17.2, 3), 2: _live(58.0, 24.1, 2), 3: _live(66.0, 18.9, 3), 4: _live(84.6, 3.1, 1), 5: _live(62.8, 28.5, 4)}
-    names = {1: "Grady", 2: "Luis", 3: "Mekel", 4: "Tommy", 5: "Sam"}
-    out = home.shotgun(live, names, {}, 4, 10.0)
-    assert out["last"]["name"] == "Grady" and not out["locked"]
-    assert [d["name"] for d in out["danger"]] == ["Luis", "Mekel", "Tommy"]
-    assert [d["name"] for d in out["safe"]] == ["Sam"]
-    assert out["danger"][2]["is_me"]
-    assert out["needs"] is None   # Grady is already ahead of Luis right now
+def test_last_odds_frozen_and_far_away():
+    live = {1: _live(50.0, 0, 0), 2: _live(60.0, 0, 0), 3: _live(150.0, 0, 0)}
+    assert home.last_odds(live) == {1: 100.0, 2: 0.0, 3: 0.0}
+    live[2] = _live(45.0, 10.0, 1, 1)
+    odds = home.last_odds(live)
+    assert 0 < odds[1] < 100 and odds[1] + odds[2] == 100 and odds[3] == 0
+    assert home.last_odds(live) == odds   # seeded: same numbers every refresh
+
+
+def test_shotgun_uses_two_percent_cutoff():
+    # Sunday night 2026-11-29: last place 7.4 projected back from the next team (outside the old 7 pt window)
+    live = {4: _live(50.98, 9.4, 1, 1), 9: _live(53.34, 14.4, 2, 1), 1: _live(56.66, 30.0, 2), 6: _live(83.02, 6.6, 1, 1),
+            8: _live(83.70, 42.3, 3), 2: _live(119.52, 6.4, 1, 1), 10: _live(119.54, 0, 0), 7: _live(151.56, 0, 0)}
+    names = {k: f"T{k}" for k in live}
+    out = home.shotgun(live, names, {}, None, 7.0)
+    assert out["last"]["roster_id"] == 4 and not out["locked"]
+    shown = [d["roster_id"] for d in out["danger"]]
+    assert 9 in shown and out["safe"] == []
+    assert all(d["chance"] >= home.LAST_CUTOFF for d in out["danger"])
+    assert 10 not in shown and 7 not in shown and 2 not in shown   # can't (or almost can't) finish last
 
 
 def test_shotgun_locks_when_last_place_cant_be_caught():
     live = {1: _live(81.7, 0, 0), 2: _live(86.2, 0, 0), 3: _live(87.9, 0, 0), 4: _live(120.0, 9.0, 1)}
     out = home.shotgun(live, {1: "Luis", 2: "Mekel", 3: "Grady", 4: "Kevin"}, {}, None, 5.0)
     assert out["locked"] and out["last"]["name"] == "Luis"
-    assert [d["name"] for d in out["danger"]] == ["Mekel", "Grady"]
     # still playing and close enough to pass Mekel: not locked, and says what he needs
     live[1] = _live(80.1, 5.0, 1, 1)
     out = home.shotgun(live, {1: "Luis", 2: "Mekel", 3: "Grady", 4: "Kevin"}, {}, None, 5.0)
     assert not out["locked"] and out["needs"]["points"] == 6.11 and out["needs"]["to_pass"] == "Mekel"
-    assert out["needs"]["who"] == "Luis"
-    # Grady (frozen above Mekel) and Kevin can't finish last any more, so they drop off
-    assert [d["name"] for d in out["danger"] + out["safe"]] == ["Mekel"]
+    assert [d["name"] for d in out["danger"]] == ["Mekel"]
 
 
-def test_shotgun_hides_owners_who_cant_finish_last():
-    # Late Monday: A is frozen lowest by projection, D is under A with 2 left; B, C, E are done or already above A.
+def test_shotgun_hides_owners_under_two_percent():
+    # A frozen lowest, D just under A with 2 left; B, C, E are done or already above A.
     live = {1: _live(90.5, 0, 0), 2: _live(93.2, 0, 0), 3: _live(90.9, 3.3, 1, 1), 4: _live(87.9, 10.4, 2, 1),
             5: _live(99.1, 0, 0)}
     names = {1: "A", 2: "B", 3: "C", 4: "D", 5: "E"}
-    assert home.still_alive(live) == {1, 4}
     out = home.shotgun(live, names, {}, None, 5.0)
-    assert out["last"]["name"] == "A" and not out["locked"]
-    assert [d["name"] for d in out["danger"] + out["safe"]] == ["D"]
-    assert out["needs"] == {"points": 2.61, "to_pass": "A", "who": "D", "who_is_me": False, "to_pass_is_me": False}
-    # D gets past A: A is the only one who can finish last, so it locks
+    assert not out["locked"] and [d["name"] for d in out["danger"]] == ["D"]
+    # D is already past A: A is the only one who can finish last, so it locks
     live[4] = _live(95.0, 2.0, 1, 1)
     out = home.shotgun(live, names, {}, None, 5.0)
     assert out["locked"] and out["last"]["name"] == "A"
+    # D a hair under A but a big projection still to come: under 2%, so nobody is shown (the app's locked card)
+    live[4] = _live(90.4, 20.0, 1, 1)
+    assert home.last_odds(live)[4] < home.LAST_CUTOFF
+    out = home.shotgun(live, names, {}, None, 5.0)
+    assert not out["locked"] and out["danger"] == []
 
 
 def test_remaining_projection_and_team_live():
@@ -180,7 +191,7 @@ def test_remaining_projection_and_team_live():
     info = {"a": {"team": "BUF", "position": "QB"}, "b": {"team": "KC", "position": "WR"}}
     starts = {"BUF": kick - (kick - kick).__class__(hours=5), "KC": kick + (kick - kick).__class__(hours=2)}
     live = home.team_live(rows, info, starts, kick, {"a": 20.0, "b": 14.0})
-    assert live[1] == {"score": 10.0, "left": 1, "playing": 0, "rest": 14.0, "projected": 24.0}
+    assert live[1] == {"score": 10.0, "left": 1, "playing": 0, "rest": 14.0, "projected": 24.0, "sd": 7.88}
 
 
 def test_scoreboard_puts_my_game_first():

@@ -18,7 +18,7 @@ on:
         type: boolean
         default: true
       builder:
-        description: Where to build iOS. "github" builds on a free GitHub Mac runner (use when Expo's free monthly builds are used up)
+        description: Where to build iOS. "github" builds on a free GitHub Mac runner (use when Expo's free monthly builds are used up; the build is checked for its update fingerprint before submit)
         type: choice
         options: [expo, github]
         default: expo
@@ -122,5 +122,20 @@ jobs:
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
       - name: Build on this Mac
         run: npx -y eas-cli@latest build -p ios --profile production --local --non-interactive --output "$RUNNER_TEMP/legacy.ipa"
+      # Build 112 (App Store 1.0.0) shipped without its runtime fingerprint (it reports "file:fingerprint"),
+      # so no phone update can ever reach it. Never submit a build like that again: the expected runtime
+      # is computed from the same checkout, and the .ipa must carry exactly that fingerprint.
+      - name: Check the build can receive phone updates
+        run: |
+          expected=$(npx expo-updates fingerprint:generate --platform ios | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).hash))')
+          dir="$RUNNER_TEMP/ipa" && rm -rf "$dir" && mkdir -p "$dir" && unzip -q "$RUNNER_TEMP/legacy.ipa" -d "$dir"
+          file=$(find "$dir/Payload" -path '*EXUpdates.bundle/fingerprint' | head -1)
+          got=$([ -n "$file" ] && cat "$file" || echo "missing")
+          echo "expected runtime: $expected"
+          echo "build's runtime:  $got"
+          if ! printf '%s' "$got" | grep -q "$expected"; then
+            echo "::error::This build's runtime ($got) isn't $expected, so phone updates would never reach it. Not submitting."
+            exit 1
+          fi
       - name: Submit to TestFlight
         run: npx -y eas-cli@latest submit -p ios --profile production --path "$RUNNER_TEMP/legacy.ipa" --non-interactive

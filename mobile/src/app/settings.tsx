@@ -13,6 +13,7 @@ import { useAppLock } from '../lib/appLock';
 import { PRIVACY_URL, SUPPORT_URL, WEBSITE } from '../lib/links';
 import { supabase } from '../lib/supabase';
 import { colors } from '../lib/theme';
+import { updateLabel } from '../lib/liveUpdates';
 
 const LENGTHS = ['Short', 'Detailed'] as const;
 const PLANS = ['Auto', 'Contend', 'Rebuild'] as const;
@@ -76,7 +77,7 @@ export default function Settings() {
       <Pressable style={styles.signOut} onPress={() => supabase.auth.signOut()}>
         <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
-      <Text style={styles.version}>Version {Constants.expoConfig?.version ?? ''}</Text>
+      <Text style={styles.version}>Version {Constants.expoConfig?.version ?? ''} ({Constants.expoConfig?.ios?.buildNumber ?? ''}) · {updateLabel()}</Text>
       <FeedbackSheet open={feedback} kind="button" onClose={() => setFeedback(false)} />
     </Screen>
   );
