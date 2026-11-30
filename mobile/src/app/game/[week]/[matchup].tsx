@@ -8,6 +8,7 @@ import { Avatar } from '../../../components/Pictures';
 import { ErrorState, Loading } from '../../../components/ScreenState';
 import { Back, Screen, firstName, teamLabel } from '../../../components/ui';
 import { type BoxPlayer, type BoxScore, LIVE_POLL_MS, useApi } from '../../../lib/api';
+import { teamColors } from '../../../lib/nflColors';
 import { colors } from '../../../lib/theme';
 
 export { ScreenError as ErrorBoundary } from '../../../components/ScreenState';
@@ -158,8 +159,7 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
           <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{shortName(p.name)}</Text>
           {held ? <View style={[styles.heldTag, held === 'ir' && styles.heldTagIr]}><Text style={[styles.heldTagText, held === 'ir' && styles.irText]}>{held === 'ir' ? 'IR' : 'T'}</Text></View> : null}
           {hurt && !(held === 'ir' && hurt === 'IR') ? <View style={[styles.heldTag, styles.heldTagIr]}><Text style={[styles.heldTagText, styles.irText]}>{hurt}</Text></View> : null}
-          {bench && p.pos ? <Text style={styles.benchPos}>{p.pos}</Text> : null}
-          {p.team ? <Text style={styles.team}>{p.team}</Text> : null}
+          {p.team ? <TeamChip team={p.team} /> : null}
         </Pressable>
         <GameText p={p} right={right} />
         <Text style={[styles.stats, align]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
@@ -314,7 +314,8 @@ const styles = StyleSheet.create({
   slotText: { color: '#8E8676', fontSize: 10, fontWeight: '800' },
   nameWrap: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
   name: { color: colors.text, fontSize: 14, fontWeight: '800', flexShrink: 1 },
-  team: { flexShrink: 0, color: '#8E8676', fontSize: 10, fontWeight: '700' },
+  teamChip: { flexShrink: 0, borderWidth: 1.5, borderRadius: 7, paddingHorizontal: 4, paddingVertical: 0.5 },
+  teamChipText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.3 },
   points: { color: colors.text, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
   pointsBench: { color: '#C9C2B2' },
   pointsLose: { color: colors.muted },
@@ -323,7 +324,6 @@ const styles = StyleSheet.create({
   heldTagIr: { borderColor: '#E05555', backgroundColor: '#3A1A1A' },
   heldTagText: { color: '#E2BC5B', fontSize: 8.5, fontWeight: '900' },
   irText: { color: '#EF7A7A' },
-  benchPos: { flexShrink: 0, color: colors.muted, fontSize: 10, fontWeight: '800' },
   proj: { color: colors.muted, fontSize: 10.5, marginTop: 1 },
   projLive: { color: colors.text, fontWeight: '700' },
   projUp: { color: colors.live },
@@ -350,3 +350,13 @@ const styles = StyleSheet.create({
   sheetLink: { color: colors.gold, fontSize: 14, fontWeight: '700' },
   sheetClose: { color: colors.muted, fontSize: 14, fontWeight: '700' },
 });
+
+// Small team-colored chip (our own colors, no NFL logos) shown after a player's name.
+function TeamChip({ team }: { team: string }) {
+  const [fill, ring] = teamColors(team);
+  return (
+    <View style={[styles.teamChip, { backgroundColor: fill, borderColor: ring }]}>
+      <Text style={styles.teamChipText}>{team.toUpperCase()}</Text>
+    </View>
+  );
+}
