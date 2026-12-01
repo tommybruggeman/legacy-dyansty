@@ -2166,7 +2166,7 @@ def front_office_home(owner: tuple[Client, Any] = Depends(owner_client)) -> dict
 
 def _chat_images(body: ChatRequest) -> list[screenshots.Shot]:
     try:
-        return screenshots.clean([i.model_dump() for i in body.images or []])
+        return [screenshots.fit(s) for s in screenshots.clean([i.model_dump() for i in body.images or []])]
     except screenshots.ScreenshotError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -113,6 +113,25 @@ def shrink(raw: bytes, media_type: str = "image/jpeg") -> Shot:
     return shots[0]
 
 
+def fit(shot: Shot) -> Shot:
+    """A screenshot scaled down to LONG_EDGE if it's bigger. The app's photo picker already shrinks, but a screenshot
+    pasted from the clipboard arrives full size (an iPhone screenshot is ~1179x2556), and newer models read bigger
+    images at more tokens, so this keeps every screenshot at the same small cost. Fails open: unchanged if Pillow
+    can't read it."""
+    try:
+        import io
+
+        from PIL import Image
+
+        raw = base64.b64decode(shot.data)
+        with Image.open(io.BytesIO(raw)) as img:
+            if max(img.size) <= LONG_EDGE:
+                return shot
+        return shrink(raw, shot.media_type)
+    except Exception:
+        return shot
+
+
 def read(shots: list[Shot], question: str = "", *, sdk_client: Any = None) -> Reading:
     """What the screenshots show, as text. Fails open: any error returns an empty reading (the GM still sees the images)."""
     if not shots:

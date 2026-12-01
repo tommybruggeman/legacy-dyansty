@@ -170,7 +170,8 @@ if fo:
 # chat_input pins to the bottom wherever it's called; reading it up here lets the
 # brief and starter topics step aside the moment a question is on its way.
 # Screenshots (a trade offer, a roster, another league) can ride along with a question: up to 10.
-typed = st.chat_input("Ask your assistant GM, or attach screenshots...", accept_file="multiple", file_type=["png", "jpg", "jpeg", "webp"])
+# Paste one (Cmd+V) into the box, drag it in, or attach it.
+typed = st.chat_input("Ask your assistant GM, or paste or attach screenshots...", accept_file="multiple", file_type=["png", "jpg", "jpeg", "webp"])
 typed_prompt = (getattr(typed, "text", None) or "").strip() if typed is not None and not isinstance(typed, str) else typed
 typed_files = list(getattr(typed, "files", None) or []) if typed is not None and not isinstance(typed, str) else []
 prompt = st.session_state.pop("gm_pending_prompt", None) or typed_prompt or (_screenshots.DEFAULT_QUESTION if typed_files else None)
