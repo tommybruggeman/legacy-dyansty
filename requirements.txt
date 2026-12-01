@@ -1,5 +1,5 @@
 # Changing this file makes Streamlit Cloud reinstall and restart the website (clears stale code after merges).
-streamlit>=1.58
+streamlit>=1.59  # 1.59+ lets you paste a screenshot straight into the GM chat box
 supabase
 openai>=1.97.0
 python-dotenv

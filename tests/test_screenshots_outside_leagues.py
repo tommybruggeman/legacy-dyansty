@@ -49,6 +49,22 @@ class CleanTests(unittest.TestCase):
         img = Image.open(io.BytesIO(base64.b64decode(out.data)))
         self.assertEqual(max(img.size), screenshots.LONG_EDGE)
 
+    def test_fit_shrinks_only_big_pasted_screenshots(self):
+        from PIL import Image
+
+        def png(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h), (10, 20, 30)).save(buf, format="PNG")
+            return screenshots.Shot("image/png", base64.b64encode(buf.getvalue()).decode())
+
+        big = screenshots.fit(png(1179, 2556))  # a full-size iPhone screenshot pasted from the clipboard
+        self.assertEqual(big.media_type, "image/jpeg")
+        self.assertEqual(max(Image.open(io.BytesIO(base64.b64decode(big.data))).size), screenshots.LONG_EDGE)
+        small = png(700, 1500)
+        self.assertIs(screenshots.fit(small), small)
+        junk = screenshots.Shot("image/png", PNG)
+        self.assertIs(screenshots.fit(junk), junk)
+
 
 class FakeSdk:
     def __init__(self, text="Sleeper trade proposal: you give Bijan Robinson RB ATL, you get Puka Nacua WR LAR.", error=None):

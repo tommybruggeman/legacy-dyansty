@@ -2,6 +2,7 @@ import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
+import * as Clipboard from 'expo-clipboard';
 import ImageCropPicker from 'react-native-image-crop-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -18,6 +19,7 @@ import { colors } from '../../lib/theme';
 // Screenshots per question (a trade offer, a roster, another league). The server allows the same.
 const MAX_PHOTOS = 10;
 const PHOTO_QUESTION = 'What do you make of this?';
+const CLIP_JPEG = { format: 'jpeg', jpegQuality: 0.8 } as const;
 type Photo = { uri: string; data: string };
 
 // Resolves right away when the app is on screen, otherwise the next time it comes back.
@@ -39,6 +41,8 @@ export default function FrontOfficeScreen() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [photos, setPhotos] = useState<Photo[]>([]);
+  // A screenshot sitting on the clipboard (Copy in the screenshot editor, or Copy in another app): offer to paste it.
+  const [clipImage, setClipImage] = useState(false);
   const [thinking, setThinking] = useState(false);
   // While the GM works: what it's checking right now, and the answer so far.
   const [status, setStatus] = useState('');
@@ -89,6 +93,17 @@ export default function FrontOfficeScreen() {
     });
     return () => sub.remove();
   }, []);
+
+  // Checking for an image doesn't read it, so iOS shows no paste banner here. Checked when the GM page opens,
+  // when the app comes back (you took the screenshot in Sleeper), and when the clipboard changes while you're here.
+  useEffect(() => {
+    const check = () => { Clipboard.hasImageAsync().then(setClipImage).catch(() => setClipImage(false)); };
+    check();
+    const app = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
+    const clip = Clipboard.addClipboardListener(({ contentTypes }) => setClipImage(contentTypes.includes(Clipboard.ContentType.IMAGE)));
+    const focus = navigation.addListener('focus' as never, check);
+    return () => { app.remove(); Clipboard.removeClipboardListener(clip); focus(); };
+  }, [navigation]);
 
   // Opening a past chat (c=id) or starting a new one (c=new) from the chats list.
   // resume=1 (reopening the app mid-answer) then picks that answer back up from the server.
@@ -204,6 +219,17 @@ export default function FrontOfficeScreen() {
       setProblem(`Up to ${MAX_PHOTOS} screenshots per question.`);
     }
   };
+
+  // A pasted screenshot comes in full size; the server shrinks it to the same 1568px as attached ones.
+  const pasted = (img: { data: string } | null) => {
+    setClipImage(false);
+    if (!img?.data) return;
+    const data = img.data.replace(/^data:[^,]*,/, '');
+    if (photos.length >= MAX_PHOTOS) { setProblem(`Up to ${MAX_PHOTOS} screenshots per question.`); return; }
+    setPhotos((p) => [...p, { uri: `data:image/jpeg;base64,${data}`, data }].slice(0, MAX_PHOTOS));
+  };
+  // Before iOS 16 there's no system Paste button, so this asks iOS for the image (it may ask to allow pasting).
+  const pasteOld = () => Clipboard.getImageAsync(CLIP_JPEG).then(pasted).catch(() => setProblem('Couldn’t paste that screenshot.'));
 
   const send = async (input: string, convo: string | null = convoRef.current, shots: Photo[] = []) => {
     const question = input.trim() || (shots.length ? PHOTO_QUESTION : '');
@@ -389,7 +415,7 @@ export default function FrontOfficeScreen() {
       {photos.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsBar} contentContainerStyle={styles.tray} keyboardShouldPersistTaps="handled">
           {photos.map((p, i) => (
-            <View key={p.uri}>
+            <View key={`${i}-${p.uri.slice(-16)}`}>
               <Image source={{ uri: p.uri }} style={styles.trayShot} />
               <Pressable onPress={() => setPhotos((all) => all.filter((_, j) => j !== i))} hitSlop={8} style={styles.trayX}>
                 <Text style={styles.trayXText}>×</Text>
@@ -397,6 +423,32 @@ export default function FrontOfficeScreen() {
             </View>
           ))}
         </ScrollView>
+      ) : null}
+
+      {clipImage && data.ai_ready && !thinking && photos.length < MAX_PHOTOS ? (
+        <View style={styles.pasteRow}>
+          {Clipboard.isPasteButtonAvailable ? (
+            // Apple's own Paste button: pastes without the "Allow Paste?" question.
+            <Clipboard.ClipboardPasteButton
+              acceptedContentTypes={['image']}
+              imageOptions={CLIP_JPEG}
+              onPress={(e) => pasted(e.type === 'image' ? e : null)}
+              backgroundColor={colors.gold}
+              foregroundColor={colors.bg}
+              cornerStyle="capsule"
+              displayMode="iconAndLabel"
+              style={styles.pasteButton}
+            />
+          ) : (
+            <Pressable onPress={pasteOld} style={[styles.pasteButton, styles.pasteOld]}>
+              <Text style={styles.pasteOldText}>Paste</Text>
+            </Pressable>
+          )}
+          <Text style={styles.pasteNote} numberOfLines={1}>Screenshot copied. Paste it to ask about it.</Text>
+          <Pressable onPress={() => setClipImage(false)} hitSlop={10}>
+            <Text style={styles.pasteX}>×</Text>
+          </Pressable>
+        </View>
       ) : null}
 
       <View style={styles.inputBar}>
@@ -611,6 +663,12 @@ const styles = StyleSheet.create({
   sendOff: { opacity: 0.4 },
   attach: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   attachText: { color: colors.gold, fontSize: 22, fontWeight: '700', marginTop: -2 },
+  pasteRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
+  pasteButton: { width: 92, height: 34 },
+  pasteOld: { backgroundColor: colors.gold, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  pasteOldText: { color: colors.bg, fontWeight: '800', fontSize: 14 },
+  pasteNote: { flex: 1, color: colors.muted, fontSize: 13 },
+  pasteX: { color: colors.muted, fontSize: 20, fontWeight: '700', paddingHorizontal: 2 },
   tray: { gap: 8, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6 },
   trayShot: { width: 56, height: 84, borderRadius: 8, backgroundColor: colors.card },
   trayX: { position: 'absolute', top: -4, right: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
