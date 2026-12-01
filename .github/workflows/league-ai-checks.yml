@@ -11,7 +11,7 @@ on:
       check:
         description: Which check to run
         type: choice
-        options: [odds_backtest, odds_trial, odds_grade, start_sit_grade, projection_blend, practice_test, weekly_cards, shadow_scoring, live_projection_study, espn_feed_check, final_scores_check, projection_accuracy, projection_calibration, win_odds_study, trade_backtest, trade_fit, answer_eval, fd_check, own_scores_check, projection_by_stat, weather_study, projection_trace, seed_owner_profiles, save_scoring, speed_test, speed_test_smoke, gm_repro, live_gaps, app_usage, activity_health, status_probe, practice_probe, news_probe]
+        options: [odds_backtest, odds_trial, odds_grade, start_sit_grade, projection_blend, practice_test, weekly_cards, shadow_scoring, live_projection_study, espn_feed_check, final_scores_check, projection_accuracy, projection_calibration, win_odds_study, trade_backtest, trade_fit, answer_eval, fd_check, own_scores_check, projection_by_stat, weather_study, projection_trace, seed_owner_profiles, save_scoring, speed_test, speed_test_smoke, gm_repro, live_gaps, app_usage, activity_health, status_probe, practice_probe, news_probe, live_context_check]
         default: odds_backtest
       minutes:
         description: speed_test - minutes to watch after kickoff (max 330); app_usage - days to look back (default 7)
@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install supabase requests pandas
-      - if: inputs.check == 'start_sit_grade' || inputs.check == 'projection_blend' || inputs.check == 'live_gaps' || inputs.check == 'practice_test' || inputs.check == 'weekly_cards' || inputs.check == 'projection_accuracy' || inputs.check == 'projection_calibration' || inputs.check == 'win_odds_study' || inputs.check == 'trade_backtest' || inputs.check == 'trade_fit' || inputs.check == 'answer_eval' || inputs.check == 'own_scores_check' || inputs.check == 'projection_by_stat' || inputs.check == 'weather_study' || inputs.check == 'projection_trace' || inputs.check == 'seed_owner_profiles' || inputs.check == 'save_scoring' || inputs.check == 'gm_repro' || inputs.check == 'practice_probe' || inputs.check == 'activity_health'
+      - if: inputs.check == 'start_sit_grade' || inputs.check == 'projection_blend' || inputs.check == 'live_gaps' || inputs.check == 'practice_test' || inputs.check == 'weekly_cards' || inputs.check == 'projection_accuracy' || inputs.check == 'projection_calibration' || inputs.check == 'win_odds_study' || inputs.check == 'trade_backtest' || inputs.check == 'trade_fit' || inputs.check == 'answer_eval' || inputs.check == 'own_scores_check' || inputs.check == 'projection_by_stat' || inputs.check == 'weather_study' || inputs.check == 'projection_trace' || inputs.check == 'seed_owner_profiles' || inputs.check == 'save_scoring' || inputs.check == 'gm_repro' || inputs.check == 'practice_probe' || inputs.check == 'activity_health' || inputs.check == 'live_context_check'
         run: pip install -r api/requirements.txt
       - if: inputs.check == 'live_projection_study'
         run: pip install pyarrow numpy
@@ -93,6 +93,8 @@ jobs:
             fd_check) python -m scoring.fd_debug ;;
             # PAID (a few cents): one GM chat replayed with messages typed mid-answer; prints the API's reason for any rejection
             gm_repro) python -m league_ai.gm_repro ;;
+            # the GM's live week on real data: counts and sizes only, no model calls
+            live_context_check) python -m league_ai.live_context_check ;;
             *) python -m league_ai.playoff_odds ;;
           esac
       - if: always() && (inputs.check == 'speed_test' || inputs.check == 'speed_test_smoke')

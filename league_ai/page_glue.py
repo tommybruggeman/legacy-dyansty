@@ -121,6 +121,8 @@ def run_league_ai(*, request_context: Any, team: dict, question: str, history: l
         session = app_session(request_context, team)
         tools, seen = app_fo.gm_tools(session, fo, question=lambda: question, conversation_id=lambda: st.session_state.get(CONVERSATION_KEY),
                                       state=_cached_state(owner.league_id, owner.season, owner.user_id, epoch))
+    # the live league scoreboard (every matchup, last week's results, standings, NFL scores), same as the app's
+    week_context = app_fo.live_context(session or app_session(request_context, team), fo, week_context)
     turn = runtime.chat_turn(client, owner, question=question, history=history, conversation_id=st.session_state.get(CONVERSATION_KEY),
                              pack=pack, tools=tools, on_event=on_event, week_context=week_context, **({"images": images} if images else {}),
                              **({"assistant_extra": lambda: app_fo._saved_moves(session)} if session is not None else {}))
@@ -259,7 +261,7 @@ from league_ai.front_office import (  # noqa: E402
 )
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def _cached_nfl_week(season: int | None = None) -> int:
     """This NFL week from our own schedule (Sleeper only when it isn't loaded), same as the app's API."""
     if season is None:
@@ -267,7 +269,7 @@ def _cached_nfl_week(season: int | None = None) -> int:
     return runtime.current_week(auth_client(), int(season))
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def _cached_standings(league_id: str, season: int, user_id: str, sleeper_league_id: str | None) -> list[dict]:
     return runtime.standings(auth_client(), league_id, season, sleeper_league_id)
 
@@ -296,7 +298,8 @@ def _cached_power(league_id: str, season: int, user_id: str, epoch: int, positio
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def _cached_opponent(sleeper_league_id: str | None, week: int, roster_to_owner: tuple[tuple[int, str], ...], my_roster_id: int | None) -> dict | None:
-    return current_opponent(sleeper_league_id, week, dict(roster_to_owner), my_roster_id)
+    from league_ai import live_week  # our own week's pairings (our playoff bracket included)
+    return current_opponent(sleeper_league_id, week, dict(roster_to_owner), my_roster_id, live_week.matchup_json(auth_client(), sleeper_league_id))
 
 
 def front_office_data(*, request_context: Any, team: dict) -> dict[str, Any]:

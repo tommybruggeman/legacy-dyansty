@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from api import gm_moves
 from league_ai import runtime
 from league_ai.config import load_config
-from league_ai import matchup_odds, odds_trial, playoff_odds
+from league_ai import live_week, matchup_odds, odds_trial, playoff_odds
 from league_ai.front_office import lineup_moves, load_brief, merge_brief, rotating_prompts, week_context
 from league_ai.learning import Ledger
 from league_ai.sleeper_roster import fill_from_sleeper
@@ -97,7 +97,8 @@ class Session:
                                      lambda: fill_from_sleeper(client, load_team_state(client, o.league_id, o.season), sleeper_league_id, o.league_id))
         self.rules = lambda: _cached(("rules", o.league_id), 300, lambda: load_league_rules(client, o.league_id))
         self.positions = lambda: _cached(("positions", o.league_id), 1800, lambda: runtime.roster_positions(client, o.league_id, sleeper_league_id))
-        self.week = lambda: _cached(("week", o.season), 600, lambda: runtime.current_week(client, o.season))
+        # our game week flips within ~20 s of a week's last whistle (api.game_week), so this stays short
+        self.week = lambda: _cached(("week", o.season), 30, lambda: runtime.current_week(client, o.season))
         self.playoff_start = lambda: _cached(("playoffs", o.league_id), 3600, lambda: runtime.playoff_start(sleeper_league_id, client, o.league_id))
 
     def pack(self) -> str:
@@ -115,19 +116,31 @@ class Session:
             state=self.state,
             rules=self.rules,
             positions=self.positions,
-            standings=lambda: _cached(("standings", o.league_id, o.season), 600, lambda: runtime.standings(client, o.league_id, o.season, sid)),
+            standings=lambda: _cached(("standings", o.league_id, o.season), 60, lambda: runtime.standings(client, o.league_id, o.season, sid)),
             week=self.week,
             byes=byes,
             power=lambda actual_ppg, week: _cached(("power", o.league_id, o.season, week), 6 * 3600, lambda: runtime.power_rows(
                 client, o.league_id, o.season, state=self.state(), positions=self.positions(), actual_ppg=dict(actual_ppg), week=week, byes=byes())),
             opponent=lambda week, roster_to_owner, my_roster_id: _cached(("opponent", sid, week, my_roster_id), 1800,
-                                                                         lambda: runtime.current_opponent(sid, week, dict(roster_to_owner), my_roster_id)),
+                                                                         lambda: runtime.current_opponent(sid, week, dict(roster_to_owner), my_roster_id,
+                                                                                                          live_week.matchup_json(client, sid))),
             playoff_start=self.playoff_start,
         )
 
     def front_office(self) -> dict[str, Any]:
         o = self.owner
-        return _cached(("fo", o.user_id, o.season), 600, lambda: runtime.front_office_data(self.client, o, self.league, self.loaders()))
+        return _cached(("fo", o.user_id, o.season, self.week()), 600, lambda: runtime.front_office_data(self.client, o, self.league, self.loaders()))
+
+    def results(self) -> list[dict[str, Any]]:
+        """Every finished week, scored by us (league_ai.live_week); the nightly league_matchups copy as a fallback."""
+        o = self.owner
+        ours = live_week.results(self.client, o.league_id, self.sleeper_id, o.season, self.playoff_start())
+        return ours["rows"] if ours and ours["rows"] else playoff_odds.load_rows(self.client, o.league_id, o.season)
+
+    def scoreboard(self, week: int | None = None) -> dict[str, Any] | None:
+        """A week's league scoreboard (live while it's being played), shared league-wide for 30 s."""
+        o = self.owner
+        return live_week.scoreboard(self.client, o.league_id, self.sleeper_id, o.season, int(week or self.week()))
 
     def odds_model(self, fo: dict[str, Any] | None = None) -> playoff_odds.OddsModel | None:
         """Results so far, the rest of the schedule and each team's expected points, shared by the page and the GM."""
@@ -139,11 +152,18 @@ class Session:
         means = {str(r["owner"]): float(r.get("now_score") or 0) for r in fo["rankings"]}
         owners = dict(fo.get("roster_to_owner") or {})
 
+        try:  # this week's live scores, once its games have started (empty before kickoff)
+            live = live_week.odds_live(self.scoreboard(week)) if week < start else {}
+        except Exception as exc:
+            print(f"APP_LIVE_ODDS_ERROR {type(exc).__name__}", flush=True)
+            live = {}
+
         def build() -> playoff_odds.OddsModel:
             schedule = lambda weeks: _cached(("schedule", sid, weeks.start, weeks.stop), 12 * 3600,  # noqa: E731
                                              lambda: playoff_odds.sleeper_schedule(sid, weeks, owners))
-            return playoff_odds.OddsModel(playoff_odds.load_rows(self.client, o.league_id, o.season), means, week, start, schedule)
-        return _cached(("odds_model", o.league_id, o.season, week), 1800, build)
+            return playoff_odds.OddsModel(self.results(), means, week, start, schedule, live=live)
+        # while games are on, the odds follow the live scores (re-simulated at most once a minute)
+        return _cached(("odds_model", o.league_id, o.season, week, bool(live)), 60 if live else 1800, build)
 
     def odds_summary(self, fo: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Playoff odds for every team; also saves this week's odds (playoff and matchup) so they can be graded later."""
@@ -157,10 +177,11 @@ class Session:
             def build() -> dict[str, Any]:
                 out = model.summary()
                 week = self.week_view(fo)
+                # graded later: the pregame view (the first save of the week wins), never one leaning on live scores
                 matchup_odds.save_history(self.client, matchup_odds.history_rows(o.league_id, o.season, int(fo.get("week") or 0),
-                                                                                  week.get("wins") or {}, model.odds()))
+                                                                                  week.get("wins") or {}, model.base_odds()))
                 return out
-            return _cached(("odds", o.league_id, o.season, fo.get("week")), 1800, build)
+            return _cached(("odds", o.league_id, o.season, fo.get("week"), bool(model.live)), 60 if model.live else 1800, build)
         except Exception as exc:
             print(f"APP_PLAYOFF_ODDS_ERROR {type(exc).__name__}: {exc}", flush=True)
             return None
@@ -452,7 +473,9 @@ def gm_tools(session: Session, fo: dict[str, Any] | None, *, question: Callable[
             pass
     # Moves the GM can propose for the owner to confirm (lineups, offers, bids, adds, drops): only once the league runs its own moves.
     session.moves = gm_moves.Tray()
-    extra = [matchup_tool(session, fo), lineups_tool(session, fo, state)] if fo else None
+    extra = [live_week.scoreboard_tool(client, o.league_id, session.sleeper_id, o.season, session.week)]
+    if fo:
+        extra += [matchup_tool(session, fo), lineups_tool(session, fo, state)]
     if fo and moves_on(session):
         extra += gm_moves.tools(session, fo, state, session.moves, lambda: set_lineups(session, fo, state))
     tools = runtime.chat_tools(client, o, state=state, rules=session.rules(), league=session.league, week=session.week(),
@@ -461,6 +484,19 @@ def gm_tools(session: Session, fo: dict[str, Any] | None, *, question: Callable[
                                odds=(lambda: _gm_odds(session, fo)) if fo else None,
                                extra=extra)
     return tools, odds_trial.watch(tools)
+
+
+def live_context(session: Session, fo: dict[str, Any] | None, base: str | None) -> str:
+    """The week context plus the live league scoreboard (every matchup, last week's results, standings, NFL scores), so
+    the GM always knows where the week stands, mid-game included. App and website both build it here."""
+    o = session.owner
+    try:
+        table = runtime.standings(session.client, o.league_id, o.season, session.sleeper_id) if fo is None else fo.get("standings")
+        block = live_week.context_block(session.client, o.league_id, session.sleeper_id, o.season, session.week(), standings=table, owner=o.owner_name)
+    except Exception as exc:
+        print(f"APP_LIVE_CONTEXT_ERROR {type(exc).__name__}", flush=True)
+        block = ""
+    return "\n\n".join(x for x in ((base or "").strip(), block) if x)
 
 
 def moves_on(session: Session) -> bool:
@@ -536,7 +572,7 @@ def ask(session: Session, question: str, conversation_id: str | None, on_event: 
         fo = None
     tools, seen = gm_tools(session, fo, question=lambda: question, conversation_id=lambda: conversation_id)
     turn = runtime.chat_turn(client, o, question=question, history=history, conversation_id=conversation_id, pack=session.pack(), tools=tools,
-                             on_event=on_event, week_context=week_context(fo, o.owner_name), **({"inbox": inbox} if inbox else {}),
+                             on_event=on_event, week_context=live_context(session, fo, week_context(fo, o.owner_name)), **({"inbox": inbox} if inbox else {}),
                              **({"images": images} if images else {}), assistant_extra=lambda: _saved_moves(session))
     if turn.result.ok:
         after_answer(session, seen, conversation_id=turn.conversation_id, question=question, answer=turn.result.text)
