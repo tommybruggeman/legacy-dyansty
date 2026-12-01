@@ -69,6 +69,7 @@ TOOL_STATUS = {
     "get_matchup_odds": "Working out your odds to win this week",
     "get_outside_league": "Pulling up that league from Sleeper",
     "get_team_news": "Reading the latest game and postgame news",
+    "get_week_scoreboard": "Checking the live scoreboard",
     "read_screenshot": "Reading your screenshot",
 }
 
@@ -118,6 +119,17 @@ def standings_loader(sleeper_league_id: str | None) -> Callable[[], list[dict[st
 
 
 def standings(client: Any, league_id: str, season: int, sleeper_league_id: str | None) -> list[dict]:
+    """Standings through the last finished week, scored by us (league_ai.live_week: a week counts the moment its last
+    game ends). The nightly league_matchups copy, then Sleeper, only when ours can't be read."""
+    from league_ai import live_week
+
+    try:
+        ours = live_week.results(client, league_id, sleeper_league_id, season, playoff_start(None, client, league_id))
+    except Exception as exc:
+        print(f"FRONT_OFFICE_OWN_STANDINGS_ERROR {type(exc).__name__}", flush=True)
+        ours = None
+    if ours and ours["rows"]:
+        return live_week.standings_table(ours["rows"])
     table = season_table(client, league_id, season)
     if table:
         return table
@@ -140,8 +152,17 @@ def roster_positions(client: Any, league_id: str, sleeper_league_id: str | None)
 
 
 def current_week(client: Any, season: int) -> int:
-    """This NFL week from our own schedule (nfl_games): the earliest week with an unplayed game, the last week once the
-    regular season is over. Sleeper's state endpoint only when the schedule isn't loaded."""
+    """The week being played: our game week (api.game_week: the live watcher, our schedule and official lines, so it
+    moves on as soon as a week's last game ends); our schedule's first unplayed week when that can't be read, the last
+    week once the regular season is over; Sleeper's state endpoint only when the schedule isn't loaded."""
+    if client is not None:
+        from league_ai import live_week
+        try:  # ours: the week flips the moment the last game of a week ends (api.game_week)
+            ours = live_week.week_state(client, int(season))
+        except Exception:
+            ours = None
+        if ours and ours.get("current"):
+            return int(ours["current"])
     games = season_games(client, int(season)) if client is not None else []
     if games:
         week = current_week_from_games(games)

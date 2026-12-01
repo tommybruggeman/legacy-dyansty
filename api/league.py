@@ -99,39 +99,50 @@ def regular_season_end(sleeper_id: str) -> int:
     return start - 1 if start > 1 else 25
 
 
+def week_results(sleeper_id: str, week: int, ttl: int = 86400) -> list[dict[str, Any]]:
+    """One week's results, scored our way (score_week: win, loss, tie, top 5, standing points), one row per team
+    keyed by roster id (team, opp). Reads the matchup rows through api.sleeper, so a league running on our own scores
+    (api.own_league) gets ours. Empty when the week has no scores yet."""
+    rows = sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=ttl) or []
+    by_mid: dict[Any, list[dict]] = {}
+    for row in rows:
+        if row.get("matchup_id") is not None:
+            by_mid.setdefault(row["matchup_id"], []).append(row)
+
+    results = []
+    opponent: dict[str, str] = {}
+    # Over the cap at Sunday's first kickoff: an automatic loss (own_league.sync marks the row).
+    auto_loss = {str(r.get("roster_id")) for r in rows if r.get("auto_loss")}
+    for pair in by_mid.values():
+        if len(pair) < 2:
+            continue
+        a, b = pair[0], pair[1]
+        pa, pb = as_number(a.get("points")), as_number(b.get("points"))
+        sa, sb = as_number(a.get("starters_points")), as_number(b.get("starters_points"))
+        if pa < 10 <= sa:
+            pa = sa
+        if pb < 10 <= sb:
+            pb = sb
+        # Teams are keyed by roster id so renamed owners never split a row.
+        results.append((str(a.get("roster_id")), pa, pb))
+        results.append((str(b.get("roster_id")), pb, pa))
+        opponent[str(a.get("roster_id"))], opponent[str(b.get("roster_id"))] = str(b.get("roster_id")), str(a.get("roster_id"))
+
+    if not results or all(s == 0 and o == 0 for _, s, o in results):
+        return []
+    return [{**r, "week": week, "opp": opponent.get(r["team"])} for r in score_week(results, auto_loss)]
+
+
 def standings(sleeper_id: str, names: dict[int, str], my_roster_id: int | None) -> dict[str, Any]:
     """Season standings, scored the same way as build_standings_from_sleeper (regular season only)."""
     latest = min(last_scored_week(sleeper_id), regular_season_end(sleeper_id))
     frames = []
     for week in range(1, latest + 1):
         # Finished weeks never change, so they can stay cached for a day.
-        rows = sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=86400) or []
-        by_mid: dict[Any, list[dict]] = {}
-        for row in rows:
-            if row.get("matchup_id") is not None:
-                by_mid.setdefault(row["matchup_id"], []).append(row)
-
-        results = []
-        # Over the cap at Sunday's first kickoff: an automatic loss (own_league.sync marks the row).
-        auto_loss = {str(r.get("roster_id")) for r in rows if r.get("auto_loss")}
-        for pair in by_mid.values():
-            if len(pair) < 2:
-                continue
-            a, b = pair[0], pair[1]
-            pa, pb = as_number(a.get("points")), as_number(b.get("points"))
-            sa, sb = as_number(a.get("starters_points")), as_number(b.get("starters_points"))
-            if pa < 10 <= sa:
-                pa = sa
-            if pb < 10 <= sb:
-                pb = sb
-            # Teams are keyed by roster id so renamed owners never split a row.
-            results.append((str(a.get("roster_id")), pa, pb))
-            results.append((str(b.get("roster_id")), pb, pa))
-
-        if not results or all(s == 0 and o == 0 for _, s, o in results):
+        scored = week_results(sleeper_id, week)
+        if not scored:
             continue
-        frame = pd.DataFrame(score_week(results, auto_loss))
-        frame["week"] = week
+        frame = pd.DataFrame(scored).drop(columns=["opp"])
         frames.append(frame)
 
     if not frames:

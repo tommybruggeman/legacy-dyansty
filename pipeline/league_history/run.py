@@ -82,6 +82,28 @@ def contract_map(client: Any, league_ids: list[str], season: int | None = None) 
     return out
 
 
+def finished_weeks(client: Any, season: int) -> set[int] | None:
+    """Weeks of this season whose every NFL game has a final score in our schedule (nfl_games), so a week still being
+    played never lands in league_matchups as a result. None when the season isn't in our schedule (older seasons:
+    every week is long over)."""
+    try:
+        games = (client.table("nfl_games").select("week,home_score,away_score").eq("season", int(season))
+                 .limit(400).execute().data or [])
+    except Exception:
+        return None
+    if not games:
+        return None
+    weeks: dict[int, bool] = {}
+    for g in games:
+        if g.get("week") is None:
+            continue
+        w = int(g["week"])
+        weeks[w] = weeks.get(w, True) and g.get("home_score") is not None and g.get("away_score") is not None
+    final = {w for w, ok in weeks.items() if ok}
+    # fantasy weeks past the NFL's last week (none in practice) count as done once the last one is
+    return final | ({w for w in range(max(weeks) + 1, MAX_WEEKS + 1)} if weeks and all(weeks.values()) else set())
+
+
 def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str, Any]]) -> int:
     league_id = str(league["id"])
     sleeper_id = str(league.get("sleeper_league_id") or "")
@@ -106,11 +128,14 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
         playoff_start = (sl.get("settings") or {}).get("playoff_week_start")
         events: list[dict[str, Any]] = []
         matchups: list[dict[str, Any]] = []
+        done = finished_weeks(client, season)
         for week in range(1, MAX_WEEKS + 1):
             txs = _get(f"{SLEEPER}/league/{sid}/transactions/{week}") or []
             events.extend(build_transaction_events(league_id, season, txs, owners, players, contracts))
             ms = _get(f"{SLEEPER}/league/{sid}/matchups/{week}") or []
             events.extend(build_lineup_events(league_id, season, week, ms, owners, players, sl.get("roster_positions") or []))
+            if done is not None and week not in done:
+                continue  # a week still being played: its partial scores would read as a final result
             matchups.extend(build_matchups(league_id, season, week, ms, owners, top_n=int(ai.get("top_scorer_bonus_count", 5) or 5),
                                            win_points=int(ai.get("win_points", 2) or 2), bonus_points=int(ai.get("top_scorer_bonus_points", 1) or 1), playoff_start_week=playoff_start))
         for draft in _get(f"{SLEEPER}/league/{sid}/drafts") or []:
