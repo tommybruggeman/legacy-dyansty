@@ -70,6 +70,9 @@ jobs:
           subs = requests.get(f"{api}/reviewSubmissions", params={"filter[app]": app["id"], "limit": 5}, headers=h).json()
           for r in subs.get("data", []):
               print(f"review submission: {r['attributes'].get('state')} submitted {r['attributes'].get('submittedDate')}")
+          for b in requests.get(f"{api}/builds", params={"filter[app]": app["id"], "sort": "-uploadedDate", "limit": 4}, headers=h).json().get("data", []):
+              ba = b["attributes"]
+              print(f"build {ba.get('version')}: {ba.get('processingState')}, uploaded {ba.get('uploadedDate')}, expired {ba.get('expired')}")
           PY
 
   listing:
