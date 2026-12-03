@@ -132,14 +132,29 @@ async function recall(path: string): Promise<Saved | null> {
 // fresh numbers instead, and only falls back to the saved copy if they take longer than HOLD_MS.
 const LIVE_SAVED_MS = 30_000;
 const HOLD_MS = 2_500;
+// Coming back after a gap (Tommy, 2026-12-03: Home still showed Tuesday's recap on Thursday).
+// Away STALE_MS or more: every page reloads the next time it's in view, not just the one on screen.
+// Away RESET_MS or more, or it's a new day: the app goes back to Home and pages show the loader until
+// their fresh copy lands, so an old phase (recap, last week's scores) is never drawn. Same for a saved
+// copy from an earlier day when the app starts cold. Reads only, so no extra cost beyond the page loads.
+export const STALE_MS = 5 * 60_000;
+export const RESET_MS = 6 * 60 * 60_000;
+const day = (t: number) => new Date(t).toDateString();
+let staleBefore = 0; // anything loaded before this reloads the next time its page is in view
+let blankBefore = 0; // ...and is hidden behind the loader while it does
 function looksLive(value: any): boolean {
   if (!value || typeof value !== 'object') return false;
   if (value.phase === 'game_day' || value.phase === 'playoffs') return true; // Home
   if (value.is_final === false) return true; // Matchups, box scores
   return value.week?.is_final === false; // team pages
 }
+function tooOld(saved: Saved | undefined | null): boolean {
+  if (!saved) return false;
+  return saved.at < blankBefore || Date.now() - saved.at > RESET_MS || day(saved.at) !== day(Date.now());
+}
 function tooOldToShow(saved: Saved | undefined | null): boolean {
-  return !!saved && Date.now() - saved.at > LIVE_SAVED_MS && looksLive(saved.value);
+  if (!saved) return false;
+  return tooOld(saved) || (Date.now() - saved.at > LIVE_SAVED_MS && looksLive(saved.value));
 }
 
 export async function clearApiCache() {
@@ -168,12 +183,27 @@ export async function refreshPage(back = false) {
 }
 
 // Coming back to the app (from the background, the lock screen widget or Face ID) reloads every call on the
-// page in view straight away, live or not, so nothing waits for the next tick or a pull.
-let wasAway = false;
+// page in view straight away, live or not, so nothing waits for the next tick or a pull. After a gap the
+// other pages catch up when they're next in view (see staleBefore), and after a long gap the app goes Home.
+const longReturn = new Set<() => void>();
+export function onLongReturn(fn: () => void): () => void {
+  longReturn.add(fn);
+  return () => { longReturn.delete(fn); };
+}
+let leftAt = 0;
 AppState.addEventListener('change', (state) => {
-  if (state === 'background') wasAway = true;
-  if (state === 'active' && wasAway) {
-    wasAway = false;
+  if (state === 'background' && !leftAt) leftAt = Date.now();
+  if (state === 'active' && leftAt) {
+    const now = Date.now();
+    const away = now - leftAt;
+    const newDay = day(leftAt) !== day(now);
+    leftAt = 0;
+    if (away >= RESET_MS || newDay) {
+      staleBefore = blankBefore = now;
+      longReturn.forEach((fn) => fn());
+    } else if (away >= STALE_MS) {
+      staleBefore = now;
+    }
     refreshPage(true);
   }
 });
@@ -208,12 +238,16 @@ export function useApi<T>(path: string, refreshEvery = 0) {
   const sent = useRef(0);
   const drawn = useRef(0);
   const since = useRef(0); // when the newest unanswered load went out (0 = none)
+  const loadedAt = useRef(0); // when the copy on screen was loaded, or the last load went out (for staleBefore)
+  const retried = useRef(false);
+  const again = useRef<(quiet?: boolean, now?: boolean) => Promise<void>>(async () => undefined);
   // quiet = no spinner. Timer ticks (now = false) skip while a load is out, so they never stack; opening a page,
   // coming back to the app and pulls (now = true) always send. fallback = saved copy to show if this load fails.
   const load = useCallback(async (quiet = false, now = false, fallback?: T) => {
     if (!now && since.current && Date.now() - since.current < GET_TIMEOUT_MS) return;
     const mine = ++sent.current;
     since.current = Date.now();
+    loadedAt.current = Math.max(loadedAt.current, since.current);
     if (!quiet) setLoading(true);
     const started = Date.now();
     try {
@@ -233,9 +267,17 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       remember(path, value);
       if (!same) setData(value);
       setError(null);
+      retried.current = false;
     } catch (e: any) {
       if (fallback != null && shown.current == null) setData(fallback);
       else if (!quiet) setError(e?.message ?? 'Something went wrong.');
+      // A quiet refresh that fails would leave an old copy up with no sign (the server waking up can pass
+      // the timeout), so an old copy gets one more try a few seconds later.
+      const old = fallback != null || (memory.get(path)?.at ?? 0) < Date.now() - STALE_MS;
+      if (old && !retried.current && mine === sent.current) {
+        retried.current = true;
+        setTimeout(() => { if (mine === sent.current) again.current(true, true); }, 4_000);
+      }
       try {
         loadReporter?.(path, Date.now() - started, String(e?.message ?? 'error'));
       } catch {
@@ -246,6 +288,7 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       if (!quiet) setLoading(false);
     }
   }, [path]);
+  again.current = load;
 
   useEffect(() => {
     let live = true;
@@ -253,6 +296,7 @@ export function useApi<T>(path: string, refreshEvery = 0) {
     recall(path).then((saved) => {
       if (!live) return;
       if (saved && !tooOldToShow(saved)) {
+        loadedAt.current = Math.max(loadedAt.current, saved.at);
         setData(saved.value as T);
         setLoading(false);
         load(true, true);
@@ -261,7 +305,8 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       // Nothing saved, or old live scores: wait for the fresh page (old scores only if it is slow or fails).
       setData(null);
       const old = (saved?.value as T | undefined) ?? undefined;
-      if (old != null) {
+      // Old live scores from earlier today show if the fresh page is slow; a copy from before a long gap only if it fails.
+      if (old != null && !tooOld(saved)) {
         hold = setTimeout(() => {
           if (live && shown.current == null) {
             setData(old);
@@ -277,13 +322,26 @@ export function useApi<T>(path: string, refreshEvery = 0) {
     };
   }, [path, load]);
 
+  // Reload this page now: after a long gap the old copy goes behind the loader (shown again only if the load
+  // fails), and live scores show as updating; otherwise it refreshes quietly.
+  const catchUp = useCallback((back?: boolean) => {
+    if (loadedAt.current && loadedAt.current < blankBefore && shown.current != null) {
+      const old = shown.current;
+      setData(null);
+      return load(false, true, old);
+    }
+    return load(!(back && looksLive(shown.current)), true);
+  }, [load]);
+
+  const focused = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      // Back in the app with live scores on screen: show the page as updating until the fresh numbers land.
-      const reload = (back?: boolean) => load(!(back && looksLive(shown.current)), true);
-      onPage.add(reload);
-      return () => { onPage.delete(reload); };
-    }, [load]),
+      onPage.add(catchUp);
+      // Back on a page that was loaded before a gap away from the app: reload it (the first focus is the load above).
+      if (focused.current && loadedAt.current < staleBefore) catchUp();
+      focused.current = true;
+      return () => { onPage.delete(catchUp); };
+    }, [catchUp]),
   );
 
   // Live pages also catch up the moment you come back to them from another tab, instead of showing old scores
