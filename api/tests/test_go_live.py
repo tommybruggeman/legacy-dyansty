@@ -70,3 +70,10 @@ def test_run_waits_during_week_14_and_never_syncs_or_flips():
 def test_run_with_nothing_armed_is_one_read():
     client = Client({})
     assert go_live.run(client, week_state=lambda: 1 / 0) == 0  # the game week isn't even read
+
+
+def test_tie_order_is_reverse_standings():
+    teams = [{"id": "a", "sleeper_roster_id": 1}, {"id": "b", "sleeper_roster_id": 2}, {"id": "c", "sleeper_roster_id": 3}]
+    standing = [{"roster_id": 2}, {"roster_id": 3}, {"roster_id": 1}]  # best first
+    assert go_live.priority_rows(teams, standing) == [{"league_team_id": "a", "priority": 1}, {"league_team_id": "c", "priority": 2},
+                                                      {"league_team_id": "b", "priority": 3}]

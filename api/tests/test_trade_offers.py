@@ -135,3 +135,15 @@ def test_gm_read_prices_contracts_cap_and_our_pick_values():
     assert p27 > p29 > 0 and p27 > r2 > 0
     priced = to.side(STATE, ME, INFO, {}, {"100": 7000.0}, to.pick_pricer({}), OWNERS, to.ReadPricer(STATE["roster"], {"100": 7000.0}, 2026, teams=2))
     assert priced["picks"][0]["value"] > 0
+
+
+def test_trades_stay_closed_until_the_monday_after_the_super_bowl():
+    from datetime import date
+    from api import trade_offers
+    reopens = trade_offers.super_bowl_monday(2026)
+    assert reopens == date(2027, 2, 15)  # Super Bowl LXI, Sunday Feb 14 2027
+    assert trade_offers.super_bowl_monday(2026, date(2027, 2, 7)) == date(2027, 2, 8)
+    closed = trade_offers.window("week 11", 18, 17, today=date(2027, 1, 20), reopens=reopens)
+    assert not closed["open"] and "Monday, Feb 15" in closed["message"]
+    assert trade_offers.window("week 11", 18, 17, today=date(2027, 2, 15), reopens=reopens)["open"]
+    assert trade_offers.window("week 11", 9, 17, today=date(2026, 11, 1), reopens=reopens)["open"]

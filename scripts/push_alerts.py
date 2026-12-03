@@ -28,6 +28,7 @@ still queues, and sends on the next run that has it.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import os
 import sys
 from datetime import datetime, time, timedelta, timezone
@@ -686,10 +687,53 @@ def trade_offers(lg: League) -> None:
                     lg.team_users(o["from_league_team_id"]))
 
 
+def sleeper_moves(lg: League) -> None:
+    """After the league moves into the app, the Sleeper sync applies nothing; anyone who still adds, drops, trades,
+    bids or changes a lineup in Sleeper gets one nudge per move (Tommy, 2026-12-03). Sleeper only shows bids once its
+    own waivers run, so a Sleeper bid is nudged then. Reads Sleeper raw (the app's overrides would hide the move)."""
+    if not lg.sid or league.sleeper.is_mirror(lg.sid):
+        return
+    from api import activity
+    since = activity.app_since(lg.client, lg.id)
+    if not since:
+        return
+    since_ms = int(datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp() * 1000)
+    for w in sorted({max(lg.week - 1, 1), lg.week}):
+        for t in league.sleeper.raw(f"league/{lg.sid}/transactions/{w}", ttl=300) or []:
+            if int(t.get("created") or 0) < since_ms or t.get("type") not in {"waiver", "free_agent", "trade"}:
+                continue
+            for rid in {int(r) for r in (t.get("roster_ids") or []) if r is not None}:
+                lg.send(alerts.sleeper_move(key=f"sleeper-move:{t.get('transaction_id')}:{rid}"), lg.roster_users(rid))
+    # Lineups: the first look each week is the baseline; any later change to a team's Sleeper starters is a nudge.
+    rows = league.sleeper.raw(f"league/{lg.sid}/matchups/{lg.week}", ttl=120) or []
+    prefix = f"sleeper-lineup:{lg.season}:{lg.week}:"
+    seen = {r["key"] for r in lg.client.table("push_sent").select("key").eq("league_id", lg.id).like("key", prefix + "%").execute().data or []}
+    for r in rows:
+        if r.get("roster_id") is None:
+            continue
+        rid = int(r["roster_id"])
+        mark = f"{prefix}{rid}:{hashlib.sha1(','.join(str(p) for p in r.get('starters') or []).encode()).hexdigest()[:12]}"
+        if mark in seen:
+            continue
+        baseline = not any(k.startswith(f"{prefix}{rid}:") for k in seen)
+        lg.client.table("push_sent").upsert({"league_id": lg.id, "key": mark}, on_conflict="league_id,key").execute()
+        if not baseline:
+            lg.send(alerts.sleeper_move(key=f"sleeper-lineup-nudge:{mark[len('sleeper-lineup:'):]}"), lg.roster_users(rid))
+
+
+def trades_reopen(lg: League) -> None:
+    """Everyone hears once that trading is open again: the Monday after the Super Bowl (Tommy, 2026-12-03)."""
+    from api import trade_offers
+    today = lg.now.astimezone(home.EASTERN).date()
+    day = trade_offers.reopen_day(lg.client, today)
+    if day <= today < day + timedelta(days=2) and lg.now.astimezone(home.EASTERN).hour >= 9:
+        lg.send(alerts.trades_open(season=lg.season), lg.everyone(), expires_at=lg.now + timedelta(days=2))
+
+
 PRODUCERS: list[tuple[str, Callable[[League], None]]] = [
     ("game day", game_day), ("results", results), ("playoffs", playoff_spots), ("waivers", waivers),
     ("deadlines", deadlines), ("cap", over_the_cap), ("rollover", rollover), ("offers", trade_offers),
-    ("shotgun", shotgun), ("status", status_alerts),
+    ("shotgun", shotgun), ("status", status_alerts), ("sleeper moves", sleeper_moves), ("trades reopen", trades_reopen),
 ]
 
 

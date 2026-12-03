@@ -2027,9 +2027,13 @@ def apply_designation(designation: str, player_name: str, player_row, salary: fl
         st.rerun()
 
     except Exception as exc:
-        st.error(
-            f"{short_label} assignment failed: {exc}"
-        )
+        if "ir_not_injured" in str(exc):
+            from api.teams import IR_NOT_INJURED
+            st.error(IR_NOT_INJURED)
+        else:
+            st.error(
+                f"{short_label} assignment failed: {exc}"
+            )
 
 
 def render_designation_form(designation: str, player_options: list[str], key_prefix: str):

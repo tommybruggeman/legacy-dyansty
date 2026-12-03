@@ -973,7 +973,7 @@ export type HomeData = {
 export type TradeAsset = { player_id: string; contract_id: string; name: string; pos: string; nfl_team: string; salary: number; years: number; ppg: number | null; value: number };
 export type TradePick = { pick_id: string; label: string; year: number; round: number; value: number };
 export type TradeSideData = { team_id: string; owner_name: string; team_name?: string | null; avatar?: string | null; cap_space: number; cap_by_year?: CapYear[]; players: TradeAsset[]; picks: TradePick[] };
-export type TradeWindow = { open: boolean; deadline_week: number | null; reopens_after_week: number; message: string | null };
+export type TradeWindow = { open: boolean; deadline_week: number | null; reopens_after_week: number; reopens_on?: string | null; reopens_label?: string | null; message: string | null };
 // Past the deadline the server sends only enabled/window/season (the app shows the closed screen).
 // cap_dollar_value: one dollar of cap space on the GM read's value scale (players and picks use the same scale).
 export type TradeBuilder = { enabled: boolean; window?: TradeWindow; season?: number; sleeper_league_id: string; salary_cap: number; cap_dollar_value?: number; me: TradeSideData; them: TradeSideData; add: string | null };

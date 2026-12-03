@@ -54,6 +54,23 @@ def lineup_rows(teams: list[Mapping[str, Any]], matchups: list[Mapping[str, Any]
     return out
 
 
+def priority_rows(teams: list[Mapping[str, Any]], standing: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """[{league_team_id, priority}]: reverse standings, so the last-place team wins a tied bid (Sleeper's waiver
+    priority; Tommy, 2026-12-03). standing: standings rows best first, with roster_id."""
+    team_of = {int(t["sleeper_roster_id"]): str(t["id"]) for t in teams if t.get("sleeper_roster_id") is not None}
+    order = [team_of[int(r["roster_id"])] for r in reversed(list(standing)) if r.get("roster_id") is not None and int(r["roster_id"]) in team_of]
+    return [{"league_team_id": tid, "priority": i} for i, tid in enumerate(order, start=1)]
+
+
+def save_priority(client: Any, league_id: str, sleeper_id: str, season: int) -> int:
+    """Freeze the bid tie order from our standings (the regular season is over when the league goes live)."""
+    from api import league, own_league
+    own_league.sync(client, league_id, sleeper_id, season)  # our points behind the standings
+    teams = client.table("league_teams").select("id,sleeper_roster_id").eq("league_id", league_id).execute().data or []
+    rows = priority_rows(teams, league.standings(sleeper_id, {}, None)["rows"])
+    return int(client.rpc("set_waiver_priority", {"p_league_id": league_id, "p_rows": rows}).execute().data or 0) if rows else 0
+
+
 def go_live_alert(*, season: int, week: int, league_name: str | None) -> alerts.Alert:
     return alerts.Alert("playoffs", f"golive:{season}", f"{league_name or 'Your league'} now runs in the app",
                         f"Set your Week {week} lineup on My Team and place bids in Market. Moves made in Sleeper no longer count.",
@@ -84,6 +101,11 @@ def handoff(client: Any, league_id: str, row: Mapping[str, Any], *, get: Callabl
             print(f"GO_LIVE_LINEUP_ERROR {type(exc).__name__}", flush=True)
     out = client.rpc("go_live_handoff", {"p_league_id": league_id, "p_season": season, "p_faab": faab, "p_lineups": lineup}).execute().data or {}
     if out.get("changed"):
+        if sid:
+            try:
+                out["priority"] = save_priority(client, league_id, sid, season)
+            except Exception as exc:
+                print(f"GO_LIVE_PRIORITY_ERROR {type(exc).__name__}", flush=True)
         name = (client.table("leagues").select("name").eq("id", league_id).limit(1).execute().data or [{}])[0].get("name")
         members = [m["user_id"] for m in client.table("league_memberships").select("user_id").eq("league_id", league_id)
                    .execute().data or [] if m.get("user_id")]

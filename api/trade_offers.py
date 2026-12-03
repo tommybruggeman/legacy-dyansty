@@ -12,10 +12,12 @@ The builder's read is free (no model call): each side's share of today's dynasty
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Iterable, Mapping
 
 RESULT_DAYS = 7
+ET = ZoneInfo("America/New_York")
 FAIR_BAND = 0.05  # within 5 points of 50/50 reads as fair
 
 # Database errors (raised by the SQL functions) in owner words.
@@ -31,7 +33,7 @@ ERRORS = {
     "offer_empty": "Add at least one player or pick.",
     "offer_cap_amount_invalid": "Cap space has to be more than $0, once per side for each season.",
     "offer_cap_season_invalid": "Cap space can be sent for this season or the next three.",
-    "trade_deadline_passed": "The trade deadline has passed. Trading reopens the day after the championship.",
+    "trade_deadline_passed": "The trade deadline has passed. Trading reopens the Monday after the Super Bowl.",
     "offer_one_sided": "Both teams have to get something.",
     "offer_not_open": "That offer was already answered.",
     "not_your_offer": "That offer isn't yours to answer.",
@@ -49,17 +51,46 @@ def deadline_week(text: Any) -> int | None:
     return int(match.group()) if match else None
 
 
-def window(deadline_text: Any, current_week: int, last_week: int) -> dict[str, Any]:
-    """Whether trades are open this week. Closed after the deadline week until the season is over (the week after
-    the championship), so the offseason is open again."""
+def super_bowl_monday(season: int, super_bowl_day: date | None = None) -> date:
+    """The day trading reopens (Tommy, 2026-12-03): the Monday after the Super Bowl. The Super Bowl's date comes from
+    our NFL schedule (nfl_games, game_type SB); before it's listed, the second Sunday of February."""
+    if super_bowl_day is None:
+        first = date(season + 1, 2, 1)
+        super_bowl_day = first + timedelta(days=(6 - first.weekday()) % 7 + 7)
+    return super_bowl_day + timedelta(days=1)
+
+
+def window(deadline_text: Any, current_week: int, last_week: int, *, today: date | None = None,
+           reopens: date | None = None) -> dict[str, Any]:
+    """Whether trades are open. Closed from the week after the deadline week until the Monday after the Super Bowl
+    (reopens); with no reopen date, until the season's games are over (the old rule)."""
     deadline = deadline_week(deadline_text)
-    closed = deadline is not None and deadline < current_week <= last_week
+    if reopens is not None:
+        closed = deadline is not None and current_week > deadline and (today or date.today()) < reopens
+    else:
+        closed = deadline is not None and deadline < current_week <= last_week
+    day = f"{reopens:%A}, {reopens:%b} {reopens.day}" if reopens else None
     return {"open": not closed, "deadline_week": deadline, "reopens_after_week": last_week,
-            "message": f"The trade deadline was Week {deadline}. Trading reopens the day after the championship." if closed else None}
+            "reopens_on": reopens.isoformat() if reopens else None,
+            "reopens_label": f"{reopens:%a}, {reopens:%b} {reopens.day}" if reopens else None,
+            "message": (f"The trade deadline was Week {deadline}. Trading reopens {day}." if day
+                        else f"The trade deadline was Week {deadline}. Trading reopens the day after the championship.") if closed else None}
+
+
+def reopen_day(client: Any, today: date) -> date:
+    """The Monday after this season's Super Bowl (our schedule, or the second Sunday of February before it's listed)."""
+    from api import game_week
+    season = game_week.season_of(today)
+    try:
+        rows = (client.table("nfl_games").select("gameday").eq("season", season).eq("game_type", "SB").limit(1).execute().data or [])
+        sb = date.fromisoformat(str(rows[0]["gameday"])[:10]) if rows and rows[0].get("gameday") else None
+    except Exception:
+        sb = None
+    return super_bowl_monday(season, sb)
 
 
 def league_window(client: Any, league_id: str) -> dict[str, Any]:
-    """window() for a league from its Settings deadline, this NFL week and its last playoff week (app and website)."""
+    """window() for a league from its Settings deadline, this NFL week and the Monday after the Super Bowl."""
     from api import league, playoffs
     from league_ai.settings_store import load_settings
     try:
@@ -70,7 +101,8 @@ def league_window(client: Any, league_id: str) -> dict[str, Any]:
         last = playoffs.last_week(league.playoff_rules(client, league_id))
     except Exception:
         last = 17
-    return window(deadline, league.current_week(), last)
+    today = datetime.now(ET).date()
+    return window(deadline, league.current_week(), last, today=today, reopens=reopen_day(client, today))
 
 
 def friendly(exc: Exception) -> str:
