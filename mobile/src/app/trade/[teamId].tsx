@@ -331,7 +331,6 @@ function CapPicker({ cap, side, sender, season, onCap }: {
         <Text style={ui.name}>Total sent</Text>
         <Text style={styles.capTotalValue}>{total > 0 ? `${money(total)} over ${used} season${used === 1 ? '' : 's'}` : '$0'}</Text>
       </View>
-      <Text style={[ui.sub, styles.capNote]}>Tap the amount to type cents. + and − move $1.</Text>
     </ScrollView>
   );
 }
