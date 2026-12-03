@@ -9,6 +9,8 @@ import { ErrorState, Loading } from '../../components/ScreenState';
 import { Note, Pill, Screen, Title, money, ui } from '../../components/ui';
 import { type LeagueOwner, type LeaguePlayer, type LeaguePlayers, type NextGame, useApi } from '../../lib/api';
 import { BidSheet, DropSheet, type SheetPlayer, openTrade, usd } from '../../components/market/WaiverSheets';
+import { type Transactions } from '../../lib/api';
+import { useUnseen } from '../../lib/unseen';
 import { nameMatches } from '../../lib/players';
 import { colors } from '../../lib/theme';
 import { useTargets } from '../../lib/targets';
@@ -65,6 +67,30 @@ function PlayerRow({ p, line, sort, action }: { p: LeaguePlayer; line: string | 
         <Bars bars={p.bars} />
       </View>
       <BigNumber p={p} sort={sort} action={action} />
+    </Pressable>
+  );
+}
+
+// "My moves" (Tommy, 2026-12-03): a slim bar between search and the chips, right where you bid. Open bids and
+// trades in one line, a red dot when something is new; tap for Transactions. Hidden when there's nothing.
+function MyMovesBar() {
+  const { data } = useApi<Transactions>('/transactions');
+  const unseen = useUnseen(data).size;
+  if (!data?.enabled) return null;
+  const bids = data.bids.length;
+  const trades = data.needs_answer.length + data.sent.length;
+  if (!bids && !trades && !unseen) return null;
+  const parts: { text: string; color: string }[] = [];
+  if (bids) parts.push({ text: `${bids} bid${bids === 1 ? '' : 's'}`, color: colors.gold });
+  if (trades) parts.push({ text: `${trades} trade${trades === 1 ? '' : 's'}`, color: '#E08A8A' });
+  if (!parts.length) parts.push({ text: `${unseen} new result${unseen === 1 ? '' : 's'}`, color: colors.text });
+  return (
+    <Pressable onPress={() => router.push('/transactions')} style={styles.moves}>
+      {unseen ? <View style={styles.movesDot} /> : null}
+      <Text style={styles.movesText} numberOfLines={1}>
+        My moves{parts.map((p) => <Text key={p.text}>{' · '}<Text style={{ color: p.color }}>{p.text}</Text></Text>)}
+      </Text>
+      <Text style={styles.movesGo}>›</Text>
     </Pressable>
   );
 }
@@ -321,6 +347,7 @@ function PlayersList({ query }: { query?: string }) {
           <Text style={ui.link}>{active ? `Filters · ${active}` : 'Filters'}</Text>
         </Pressable>
       </View>
+      <MyMovesBar />
       <View style={[styles.chips, needle ? styles.dim : null]}>
         {STATUSES.map((o) => (
           <Pressable key={o} onPress={() => { setStatus(o); setShown(PAGE); }} style={[styles.chip, o === status && styles.chipOn]}>
@@ -659,6 +686,10 @@ const styles = StyleSheet.create({
   barMissed: { height: 2, backgroundColor: colors.line },
   barBye: { height: 0, borderTopWidth: 1, borderStyle: 'dashed', borderColor: colors.muted, backgroundColor: 'transparent', opacity: 0.6 },
   barNext: { height: 6, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line },
+  moves: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 },
+  movesDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#E5484D', marginRight: 8 },
+  movesText: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '700' },
+  movesGo: { color: colors.gold, fontSize: 18, fontWeight: '800' },
   act: { width: 58, borderRadius: 9, paddingVertical: 4, alignItems: 'center', marginTop: 5, borderWidth: 1, borderColor: 'transparent' },
   actText: { fontSize: 11, fontWeight: '800' },
   act_bid: { backgroundColor: colors.gold },
