@@ -35,6 +35,8 @@ function grade(gives: number, gets: number) {
 // The trade page: opened from a player page or a team page ("Trade"), from Transactions ("Counter"), or by the GM.
 // Two columns side by side: what you receive and what they receive. "+ Add" opens a sheet with that team's players
 // and picks. After the league's trade deadline it shows only the closed screen.
+const lastName = (name: string) => name.split(' ').slice(1).join(' ') || name;
+
 export default function TradePage() {
   const { teamId, add, give, get, parent, revise, from } = useLocalSearchParams<{ teamId: string; add?: string; give?: string; get?: string; parent?: string; revise?: string; from?: string }>();
   const { data, error, loading, reload } = useApi<TradeBuilder>(`/trade-builder/${teamId}${add ? `?add=${add}` : ''}`);
@@ -88,6 +90,31 @@ export default function TradePage() {
   const ready = assets > 0 && (picked.give.players.length + picked.give.picks.length + (capTotal(cap.me) > 0 ? 1 : 0)) > 0
     && (picked.get.players.length + picked.get.picks.length + (capTotal(cap.them) > 0 ? 1 : 0)) > 0;
   const capBody = (c: CapByYear) => Object.fromEntries(capYears(c).map((y) => [String(y), c[y]]));
+  // "What this does for you" (Tommy, 2026-12-03: "Even" alone was too thin). Only your side, never a winner, and all
+  // from numbers already on this page, so it costs nothing.
+  const forYou = ((): { key: string; text: string; bad?: boolean }[] => {
+    const lines: { key: string; text: string; bad?: boolean }[] = [];
+    const ppgIn = picked.get.players.filter((p) => p.ppg != null);
+    const ppgOut = picked.give.players.filter((p) => p.ppg != null);
+    if (ppgIn.length || ppgOut.length) {
+      const net = ppgIn.reduce((n, p) => n + (p.ppg ?? 0), 0) - ppgOut.reduce((n, p) => n + (p.ppg ?? 0), 0);
+      const who = [...ppgIn.map((p) => `${lastName(p.name)} ${p.ppg!.toFixed(1)} in`), ...ppgOut.map((p) => `${lastName(p.name)} ${p.ppg!.toFixed(1)} out`)].join(', ');
+      lines.push({ key: 'pts', text: `Points: ${net >= 0 ? '+' : '−'}${Math.abs(net).toFixed(1)} a week (${who})` });
+    }
+    const posIn = picked.get.players.map((p) => p.pos);
+    const posOut = picked.give.players.map((p) => p.pos);
+    const rooms = [...new Set([...posIn, ...posOut])].map((pos) => [pos, posIn.filter((x) => x === pos).length - posOut.filter((x) => x === pos).length] as const)
+      .filter(([, n]) => n !== 0).map(([pos, n]) => `${n > 0 ? '+' : '−'}${Math.abs(n)} ${pos}`);
+    if (rooms.length) lines.push({ key: 'rooms', text: `Roster: ${rooms.join(' · ')}` });
+    picked.get.players.forEach((p) => lines.push({ key: `c${p.contract_id}`, text: `${lastName(p.name)}: ${money(p.salary)} a year through ${season + Math.max(1, p.years) - 1}` }));
+    const mine = capAfter.filter((c) => c.me != null);
+    if (mine.length) lines.push({ key: 'cap', bad: mine.some((c) => (c.me ?? 0) < 0),
+      text: `Cap left: ${mine.map((c) => `${money(c.me!)} in ${c.year}`).join(' · ')}${mine.some((c) => (c.me ?? 0) < 0) ? ' · over the cap' : ''}` });
+    if (capAfter.some((c) => (c.them ?? 0) < 0)) lines.push({ key: 'them', bad: true, text: `${them} would be over the cap` });
+    if (picked.give.picks.length) lines.push({ key: 'pg', text: `You give up ${picked.give.picks.map((p) => p.label).join(', ')}` });
+    if (picked.get.picks.length) lines.push({ key: 'pr', text: `You get ${picked.get.picks.map((p) => p.label).join(', ')}` });
+    return lines;
+  })();
   // The read never names a winner (Tommy, 2026-11-17): "Even", or nothing.
   const lean = g?.lean === 'fair' ? 'Even' : '';
   // Tapping the GM read opens the GM with this exact trade to talk over (Tommy, 2026-12-03).
@@ -153,16 +180,13 @@ export default function TradePage() {
       </View>
 
       <Pressable onPress={askGm} disabled={!assets} style={styles.gm}>
-        <View style={styles.gmTop}><Text style={styles.gmTitle}>GM READ</Text><Text style={styles.gmLean}>{lean}</Text></View>
-        {capAfter.map((c) => {
-          const bad = (c.me ?? 0) < 0 || (c.them ?? 0) < 0;
-          const label = capAfter.length > 1 ? `Cap after (${c.year})` : 'Cap after';
-          return (
-            <Text key={c.year} style={[ui.sub, styles.capLine, bad && styles.capBad]}>
-              {`${label}: you ${c.me == null ? '–' : money(c.me)} · ${them} ${c.them == null ? '–' : money(c.them)}${bad ? ' · over the cap' : ''}`}
-            </Text>
-          );
-        })}
+        <View style={styles.gmTop}><Text style={styles.gmTitle}>WHAT THIS DOES FOR YOU</Text><Text style={styles.gmLean}>{lean}</Text></View>
+        {forYou.map((l) => (
+          <View key={l.key} style={styles.forRow}>
+            <Text style={[styles.forDot, l.bad && styles.capBad]}>•</Text>
+            <Text style={[styles.forText, l.bad && styles.capBad]}>{l.text}</Text>
+          </View>
+        ))}
         {assets ? <Text style={styles.gmAsk}>Talk it over with the GM ›</Text> : null}
       </Pressable>
 
@@ -399,6 +423,9 @@ const styles = StyleSheet.create({
   gmTop: { flexDirection: 'row', justifyContent: 'space-between' },
   gmTitle: { color: colors.gold, fontSize: 11, fontWeight: '900', letterSpacing: 1.3 },
   gmLean: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  forRow: { flexDirection: 'row', marginTop: 6 },
+  forDot: { color: colors.gold, fontSize: 14, fontWeight: '900', width: 14 },
+  forText: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 19 },
   gmAsk: { color: colors.gold, fontSize: 13, fontWeight: '800', marginTop: 8 },
   capLine: { textAlign: 'center', marginTop: 6 },
   capBad: { color: '#E07C7C' },
