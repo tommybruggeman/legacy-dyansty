@@ -454,7 +454,8 @@ def home(session: Session) -> dict[str, Any]:
         "brief": merge_brief(fo.get("data_brief") or {}, saved),
         "prompts": rotating_prompts(week=week),
         "report_card": report_card(session.client, o, week),
-        "sleeper_league_id": session.sleeper_id,
+        # No "Open in Sleeper" button once the league makes its own moves.
+        "sleeper_league_id": None if moves_on(session) else session.sleeper_id,
     }
 
 

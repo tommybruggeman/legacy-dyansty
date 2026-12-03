@@ -172,7 +172,7 @@ export default function Player() {
         ) : !c && data.rostered_by ? (
           <Pressable style={styles.card} onPress={data.rostered_by.team_id ? () => router.push(`/team/${data.rostered_by!.team_id}`) : undefined}>
             <Text style={styles.cardTitle}>Contract</Text>
-            <Text style={styles.small}>On {owner || 'a'}'s roster in Sleeper · contract not entered yet</Text>
+            <Text style={styles.small}>On {owner || 'a'}'s roster · contract not entered yet</Text>
           </Pressable>
         ) : c ? (
           <View style={styles.card}>
