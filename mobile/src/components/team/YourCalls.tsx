@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { Pressable } from '../Pressable';
 
 import { apiSend, type Expiring, type RookieDeal } from '../../lib/api';
@@ -12,7 +12,7 @@ const CHOICE_LABEL: Record<string, string> = { keep: '✓ KEEPING', walk: '✓ L
 
 // My keep-or-walk calls on rookie deals, due at the June 30 rollover. Shown on top of My Team (and on Home)
 // from the final game until every call is made. Trades happen in Sleeper.
-export function YourCalls({ calls, sleeperId, onChange }: { calls: NonNullable<Expiring['calls']>; sleeperId: string; onChange: () => void }) {
+export function YourCalls({ calls, onChange }: { calls: NonNullable<Expiring['calls']>; onChange: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const decided = calls.players.filter((p) => p.choice).length;
   const due = new Date(`${calls.deadline.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -63,9 +63,6 @@ export function YourCalls({ calls, sleeperId, onChange }: { calls: NonNullable<E
                   <Text style={styles.choiceText}>{c === 'keep' ? 'Keep' : 'Let walk'}</Text>
                 </Pressable>
               ))}
-              <Pressable onPress={() => Linking.openURL(`https://sleeper.com/leagues/${sleeperId}`)} style={[styles.choice, styles.choiceGold]}>
-                <Text style={[styles.choiceText, styles.choiceGoldText]}>Trade ↗</Text>
-              </Pressable>
             </View>
           )}
         </View>
@@ -89,7 +86,5 @@ const styles = StyleSheet.create({
   choice: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 11, paddingVertical: 9, alignItems: 'center' },
   choiceOff: { opacity: 0.4 },
   choiceText: { color: colors.text, fontWeight: '800', fontSize: 13 },
-  choiceGold: { backgroundColor: colors.gold, borderColor: colors.gold },
-  choiceGoldText: { color: colors.bg },
   askLink: { alignItems: 'center', marginTop: 14 },
 });

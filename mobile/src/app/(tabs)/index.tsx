@@ -564,7 +564,7 @@ function LineupCheck({ issues }: { issues: LivePlayer[] }) {
           {p.player_id ? <Text style={styles.chev}>›</Text> : null}
         </Pressable>
       ))}
-      {issues.length ? <Text style={[ui.sub, styles.gap]}>Set your lineup in Sleeper.</Text> : null}
+      {issues.length ? <Text style={[ui.sub, styles.gap]}>Swap them out before kickoff.</Text> : null}
     </Card>
   );
 }

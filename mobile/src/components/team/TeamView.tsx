@@ -405,7 +405,7 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
         {starters.length ? starters.map((p, i) => (
           <PlayerRow key={p.player_id || `empty-${i}`} p={p} first={i === 0} showSlot chip={slotChip(i)} w={week[p.player_id]} season={team.season}
             onEmpty={editing ? () => setPicking({ kind: 'slot', index: i }) : undefined} />
-        )) : <Note>{lineup ? 'No lineup set yet.' : 'No lineup set in Sleeper.'}</Note>}
+        )) : <Note>No lineup set yet.</Note>}
         {bench.length ? (
           <Pressable onPress={() => setShowBench(!showBench)} hitSlop={8}>
             <Text style={[ui.link, styles.center]}>{showBench ? 'Hide bench' : `Bench (${bench.length}) ›`}</Text>
