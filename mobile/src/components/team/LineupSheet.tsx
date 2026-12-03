@@ -80,7 +80,13 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, game, 
     const s = lineup.slots[picking.index];
     const current = s.player_id;
     title = 'Swap Player';
-    const options = players.filter((p) => p.player_id && fits(s.slot, p.player_id));
+    // Only legal swaps (Tommy, 2026-12-03): a starter elsewhere is listed only when the player in this slot can play
+    // that starter's spot too (Evans at FLX can't trade places with an RB or TE). Otherwise bench him first.
+    const options = players.filter((p) => {
+      if (!p.player_id || !fits(s.slot, p.player_id)) return false;
+      const at = ids.indexOf(p.player_id);
+      return at < 0 || at === picking.index || !current || fits(lineup.slots[at].slot, current);
+    });
     // Current starter first, then bench players by PPG, then starters in other slots (a swap).
     options.sort((a, b) => Number(b.player_id === current) - Number(a.player_id === current)
       || Number(ids.includes(a.player_id)) - Number(ids.includes(b.player_id)) || (b.ppg ?? 0) - (a.ppg ?? 0));
