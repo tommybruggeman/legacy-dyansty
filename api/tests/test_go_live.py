@@ -22,13 +22,6 @@ def test_never_due_unarmed_live_or_without_a_week():
     assert not go_live.due(ARMED, None)  # our schedule can't be read: wait, don't guess
 
 
-def test_faab_is_budget_minus_spent():
-    teams = [{"id": "a", "sleeper_roster_id": 1}, {"id": "b", "sleeper_roster_id": 2}, {"id": "c", "sleeper_roster_id": None}]
-    rosters = [{"roster_id": 1, "settings": {"waiver_budget_used": 37}}, {"roster_id": 2, "settings": {}}]
-    assert go_live.faab_rows(teams, rosters, 100) == [{"league_team_id": "a", "amount": 63.0}, {"league_team_id": "b", "amount": 100.0}]
-    assert go_live.faab_rows(teams, rosters, None) == []
-
-
 def test_lineups_follow_slot_order_and_keep_empty_slots():
     teams = [{"id": "a", "sleeper_roster_id": 1}]
     matchups = [{"roster_id": 1, "starters": ["11", "0", "33"]}]

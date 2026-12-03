@@ -1,4 +1,4 @@
-"""Pickups and drops in the app: FAAB bids, Sunday free agency, drops with dead cap.
+"""Pickups and drops in the app: bids out of your cap space (Tommy, 2026-12-03: FAAB is cap space left), Sunday free agency, drops with dead cap.
 
 The rules live in the database (supabase/migrations/20261213_app_waivers.sql): bids run Wednesday and Sunday at
 3:00 AM Eastern (highest bid wins, a tie goes to the earlier bid, salary = bid with a $1 minimum, one season);
@@ -19,7 +19,7 @@ ERRORS = {
     "transactions_not_enabled": "Pickups in the app turn on for the playoffs.",
     "not_a_team_owner": "Your account isn't linked to a team in this league.",
     "bid_invalid": "Bids are whole dollars, $0 or more.",
-    "bid_over_budget": "That's more FAAB than you have left.",
+    "bid_over_budget": "That's more than the league's whole salary cap.",
     "player_taken": "He's already on a roster.",
     "player_on_waivers": "Someone has a bid in on him. Bid too, and it runs Wednesday at 3 AM.",
     "player_locked": "His game has already started this week.",
@@ -75,20 +75,27 @@ def dead_cap(seasons: Iterable[Mapping[str, Any]], season: int, pct: float) -> d
         if int(s.get("season") or 0) < season or str(s.get("obligation_status")) not in {"active", "scheduled"}:
             continue
         basis = float(s.get("cap_hit") if s.get("cap_hit") is not None else s.get("salary") or 0)
-        owed.append((int(s["season"]), 0.0 if basis <= 1 else round(basis * pct / 100, 2)))
-    charged = [(yr, amt) for yr, amt in owed if amt > 0]
+        owed.append((int(s["season"]), 0.0 if basis <= 1 else round(basis * pct / 100, 2), basis))
+    charged = [(yr, amt) for yr, amt, _ in owed if amt > 0]
     return {
-        "this_season": next((amt for yr, amt in owed if yr == season), 0.0),
-        "total": round(sum(amt for _, amt in owed), 2),
+        "this_season": next((amt for yr, amt, _ in owed if yr == season), 0.0),
+        "total": round(sum(amt for _, amt, _ in owed), 2),
         "through": max((yr for yr, _ in charged), default=None),
+        "by_season": [{"season": yr, "amount": amt, "salary": basis} for yr, amt, basis in sorted(owed)],  # the Drop sheet's one line per season
     }
+
+
+def usd(amount: float) -> str:
+    """$3 for whole dollars, $2.50 otherwise (never $2.5)."""
+    amount = round(float(amount), 2)
+    return f"${amount:,.0f}" if amount == int(amount) else f"${amount:,.2f}"
 
 
 def dead_cap_text(cost: Mapping[str, Any], season: int) -> str:
     """'No dead cap', '$3 dead cap this season', or '$3 dead cap through 2028' (per season)."""
     if not cost.get("total"):
         return "No dead cap"
-    amount = f"${cost['this_season']:g}" if cost.get("this_season") else f"${cost['total']:g}"
+    amount = usd(cost["this_season"] if cost.get("this_season") else cost["total"])
     if cost.get("through") and cost["through"] > season:
         return f"{amount} dead cap through {cost['through']}"
     return f"{amount} dead cap this season"

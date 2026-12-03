@@ -20,7 +20,7 @@ from api import box_score as box_score_mod
 from api import account, demo, usage_log
 from league_ai import screenshots
 from api import gm_moves
-from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
+from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, game_week, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
 from season_engine import SeasonResolver
 from services import matchups_view
 from services.season_rollover_owner_ui import OwnerRolloverDecisionError, OwnerRolloverDecisionService
@@ -1480,13 +1480,9 @@ def commissioner_switch(body: CommishSwitch, owner: tuple[Client, Any] = Depends
         from league_ai.settings_store import load_settings
         from_week = playoffs.rules_of(load_settings(client, ctx["league_id"]))["playoff_week_start"]
     result = _commish_call(commissioner.set_switch, client, ctx["league_id"], body.enabled, from_week)
-    # A real league only arms here (it goes live by itself once the week before own_from_week is final, and the
-    # handoff in api/go_live.py seeds FAAB then). A test league goes live right away, so seed it now.
+    # A real league only arms here (it goes live by itself once the week before own_from_week is final). A test
+    # league goes live right away. No FAAB to seed: bids come out of cap space (Tommy, 2026-12-03).
     if body.enabled and (result or {}).get("enabled"):
-        try:
-            commissioner.seed_faab(client, ctx["league_id"], int(ctx["season"]), league.sleeper_league_id(client, ctx["league_id"]))
-        except Exception as exc:
-            print(f"APP_FAAB_SEED_ERROR {type(exc).__name__}", flush=True)
         try:  # the bid tie order (reverse standings)
             from api import go_live
             go_live.save_priority(client, ctx["league_id"], league.sleeper_league_id(client, ctx["league_id"]), int(ctx["season"]))
@@ -1730,17 +1726,51 @@ def all_players(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, 
     ctx = _season_context(client, user)
     state = _season_state(client, ctx)
     pool, ppg = _market_ppg(client, ctx)
+    own = _transactions_on(client, ctx["league_id"])  # in the app, our contracts alone say who is rostered
     try:
-        rosters = league.sleeper.get(f"league/{ctx['sleeper_id']}/rosters") or []
+        rosters = [] if own else league.sleeper.get(f"league/{ctx['sleeper_id']}/rosters") or []
     except Exception:
         rosters = []
     ids = _saved_ids(client, ctx["league_id"]) or []
     result = market.all_players(pool, state, ppg, _league_team_rows(client, ctx["league_id"]), rosters, ctx["team_id"],
-                                keep_ids=ids, kickers=not ctx["slots"] or "K" in ctx["slots"])
+                                keep_ids=ids, kickers=not ctx["slots"] or "K" in ctx["slots"], own_rosters=own)
     _add_this_week(client, ctx, result["players"])
+    result["actions"] = _market_actions(client, ctx)
     # The ★ Saved chip's "Plan these moves with the GM" question.
     result["plan_question"] = market.strategy_question(market.targets(ids, state, ctx["team_id"], pool, ppg), ctx["season"])
     return result
+
+
+def _market_actions(client: Client, ctx: dict[str, Any]) -> dict[str, Any]:
+    """What the Bid / Drop / Trade button under each Market row needs: the league switch, Sunday free agency, my open
+    bids ({player_id: bid}), and the season phase that picks each chip's default sort (Tommy, 2026-12-03)."""
+    lid = ctx["league_id"]
+    now = datetime.now(timezone.utc)
+    bids: dict[str, float] = {}
+    if ctx.get("team_id"):
+        try:
+            rows = (client.table("app_waiver_claims").select("player_id,bid").eq("league_team_id", ctx["team_id"])
+                    .eq("status", "pending").execute().data or [])
+            bids = {str(r["player_id"]): float(r["bid"]) for r in rows}
+        except Exception as exc:
+            print(f"APP_MARKET_BIDS_ERROR {type(exc).__name__}", flush=True)
+    return {"enabled": _transactions_on(client, lid), "free_agency_open": waivers.free_agency_open(now),
+            "my_bids": bids, "offseason": _season_over(client, lid)}
+
+
+def _season_over(client: Client, league_id: str) -> bool:
+    """No fantasy games left to play: nothing is final yet this season (preseason), or the league's last playoff
+    week is final, by our own game week. Market then sorts every chip by Points."""
+    state = game_week.state(client)
+    if not state:
+        return False
+    try:
+        from league_ai.settings_store import load_settings
+        last = min(int(load_settings(client, league_id).playoff_week_start or 15) + 2, game_week.REGULAR_WEEKS)
+    except Exception:
+        last = 17
+    done = int(state.get("last_final") or 0)
+    return done == 0 or done >= last
 
 
 def _add_this_week(client: Client, ctx: dict[str, Any], rows: list[dict[str, Any]]) -> None:
@@ -2052,7 +2082,8 @@ def waiver_sheet(player_id: str, owner: tuple[Client, Any] = Depends(owner_clien
     state = _my_state(client, ctx)
     lid, me, season = ctx["league_id"], str(ctx["team_id"]), ctx["season"]
     now = datetime.now(timezone.utc)
-    ledger = client.table("faab_ledger").select("amount").eq("league_id", lid).eq("league_team_id", me).eq("season", season).execute().data or []
+    cap = cache.cached(("cap", lid), 600, lambda: teams.salary_cap(client, lid))
+    cap_left = teams.cap_by_year([state], cap, me)[0]["space"]  # bids come out of cap space (Tommy, 2026-12-03)
     mine = (client.table("app_waiver_claims").select("id,bid,drop_player_id").eq("league_team_id", me)
             .eq("player_id", player_id).eq("status", "pending").limit(1).execute().data or [])
     roster = [r for r in state.get("roster", []) if str(r.get("league_team_id")) == me and r.get("contract_agreement_id")]
@@ -2077,7 +2108,9 @@ def waiver_sheet(player_id: str, owner: tuple[Client, Any] = Depends(owner_clien
     slots = len([s for s in (_roster_positions(client, lid)) if s not in ("TAXI", "IR")])
     active = sum(1 for p in players if not p["designation"])
     return {
-        "enabled": _transactions_on(client, lid), "season": season, "faab_left": round(sum(float(r["amount"]) for r in ledger), 2),
+        "enabled": _transactions_on(client, lid), "season": season, "cap_left": cap_left, "salary_cap": cap,
+        "faab_left": max(cap_left, 0.0),  # builds before 2026-12 cap the bid stepper here
+        "roster_count": active, "roster_slots": slots,
         "free_agency_open": waivers.free_agency_open(now), "next_run": waivers.run_label(waivers.next_run(now)),
         "my_bid": ({"id": str(mine[0]["id"]), "bid": float(mine[0]["bid"]), "drop_player_id": mine[0].get("drop_player_id")} if mine else None),
         "roster_full": bool(slots) and active >= slots, "players": players,

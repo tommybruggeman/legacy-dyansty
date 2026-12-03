@@ -8,6 +8,7 @@ import { PlayerFace } from '../../components/PlayerFace';
 import { ErrorState, Loading } from '../../components/ScreenState';
 import { Note, Pill, Screen, Title, money, ui } from '../../components/ui';
 import { type LeagueOwner, type LeaguePlayer, type LeaguePlayers, type NextGame, useApi } from '../../lib/api';
+import { BidSheet, DropSheet, type SheetPlayer, openTrade, usd } from '../../components/market/WaiverSheets';
 import { nameMatches } from '../../lib/players';
 import { colors } from '../../lib/theme';
 import { useTargets } from '../../lib/targets';
@@ -16,9 +17,9 @@ import { playerPath } from '../../lib/playerPath';
 const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K'] as const;
 const PAGE = 40;
 
-// One page for every player in the league: search, a status row (free agents, rostered, saved ★, all) and a
-// Filters sheet. Expiring contracts are a filter here; keep-or-walk calls live on My Team.
-// Browse only: bidding and the rookie draft happen on the website, trades in Sleeper.
+// One page for every player in the league: search, a status row (free agents, rostered, saved ★) and a Filters
+// sheet. Expiring contracts are a filter here; keep-or-walk calls live on My Team. Once the league runs in the app,
+// each row's button bids on a free agent, drops one of yours, or opens a trade for another owner's player.
 export default function Market() {
   // "See all in Players" from the pull-down search lands here with the search typed in.
   const { q } = useLocalSearchParams<{ q?: string }>();
@@ -40,7 +41,7 @@ const shortOwner = (name: string) => {
 // One row: star, face, name with team and any tag, line 1 = contract (owner · salary · years for rostered players,
 // age and position rank for free agents), line 2 = his game (kickoff, opponent, bye), his last 6 weeks as bars, then one big number on the right that is always the stat the list
 // is sorted by. Every number comes from the same league-scoring lines as the sort, so the order always matches.
-function PlayerRow({ p, line, sort }: { p: LeaguePlayer; line: string | null; sort: Sort }) {
+function PlayerRow({ p, line, sort, action }: { p: LeaguePlayer; line: string | null; sort: Sort; action?: Action | null }) {
   const { isTarget, toggle } = useTargets();
   const saved = isTarget(p.player_id);
   const tag = p.injury ? { label: injuryLabel(p.injury), tone: 'out' as const }
@@ -63,13 +64,26 @@ function PlayerRow({ p, line, sort }: { p: LeaguePlayer; line: string | null; so
         {p.next ? <Text style={styles.rowLine} numberOfLines={1}><GameText next={p.next} /></Text> : null}
         <Bars bars={p.bars} />
       </View>
-      <BigNumber p={p} sort={sort} />
+      <BigNumber p={p} sort={sort} action={action} />
+    </Pressable>
+  );
+}
+
+// The button under the big number (Tommy, 2026-12-03, Market only): Bid on a free agent (Bid $6 ✓ once you have a
+// bid in, Add $1 on Sunday after the 3 AM run, Locked once his game kicks off), Drop on yours, Trade on anyone else's.
+type Action = { label: string; tone: 'bid' | 'mine' | 'add' | 'drop' | 'trade' | 'locked'; onPress?: () => void };
+function ActionButton({ a }: { a: Action }) {
+  const tone = styles[`act_${a.tone}` as const];
+  const text = styles[`actText_${a.tone}` as const];
+  return (
+    <Pressable onPress={a.onPress} disabled={!a.onPress} hitSlop={6} style={[styles.act, tone]}>
+      <Text style={[styles.actText, text]} numberOfLines={1}>{a.label}</Text>
     </Pressable>
   );
 }
 
 // The sorted stat, big, with a small line under it that says what it covers.
-function BigNumber({ p, sort }: { p: LeaguePlayer; sort: Sort }) {
+function BigNumber({ p, sort, action }: { p: LeaguePlayer; sort: Sort; action?: Action | null }) {
   const one = (n: number | null | undefined) => (n != null ? n.toFixed(1) : '—');
   const games = (n: number | null | undefined) => (n ? `${n} game${n === 1 ? '' : 's'}` : '');
   let text = '—';
@@ -90,7 +104,7 @@ function BigNumber({ p, sort }: { p: LeaguePlayer; sort: Sort }) {
   return (
     <View style={styles.big}>
       <Text style={[styles.bigText, { color }]} numberOfLines={1} adjustsFontSizeToFit>{text}</Text>
-      {sub ? <Text style={styles.bigSub} numberOfLines={1}>{sub}</Text> : null}
+      {action ? <ActionButton a={action} /> : sub ? <Text style={styles.bigSub} numberOfLines={1}>{sub}</Text> : null}
     </View>
   );
 }
@@ -154,7 +168,11 @@ function GameText({ next }: { next?: NextGame | null }) {
   return <Text>{when ? `${when} · ` : ''}{where}{matchup ? <Text style={{ color: matchup.color }}>{` · ${matchup.text}`}</Text> : null}</Text>;
 }
 
-const STATUSES = ['Free agents', 'Rostered', '★ Saved', 'All'] as const;
+const STATUSES = ['Free agents', 'Rostered', '★ Saved'] as const;
+type Status = (typeof STATUSES)[number];
+// Each chip opens on its own sort until you pick one (Tommy, 2026-12-03): PPG for free agents, Points for rostered
+// players, and Points everywhere once the season is over.
+const defaultSort = (status: Status, offseason: boolean): Sort => (!offseason && status === 'Free agents' ? 'PPG' : 'Points');
 // Salary is a range: the slider runs $1 to $45, and the top stop means $45 and up.
 const SAL_MIN = 1;
 const SAL_MAX = 45;
@@ -212,8 +230,13 @@ function PlayersList({ query }: { query?: string }) {
   const { data, error, loading, reload, refresh } = useApi<LeaguePlayers>('/market/players');
   const { ids: saved } = useTargets(refresh); // starring someone refreshes the GM plan question
   const [search, setSearch] = useState(query ?? '');
-  const [status, setStatus] = useState<(typeof STATUSES)[number]>('Free agents');
+  const [status, setStatusRaw] = useState<Status>('Free agents');
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [picked, setPicked] = useState(false); // a sort chosen from the menu sticks until the chip changes
+  const [bidOn, setBidOn] = useState<SheetPlayer | null>(null);
+  const [dropOn, setDropOn] = useState<SheetPlayer | null>(null);
+  const setStatus = (s: Status) => { setStatusRaw(s); setPicked(false); };
+  const sort: Sort = picked ? filters.sort : defaultSort(status, !!data?.actions?.offseason);
   const [sheet, setSheet] = useState(false);
   const [menu, setMenu] = useState(false);
   const [shown, setShown] = useState(PAGE);
@@ -232,7 +255,7 @@ function PlayersList({ query }: { query?: string }) {
   const { rows, countFor, salaries } = useMemo(() => {
     const season = data?.season ?? 0;
     const inStatus = (p: LeaguePlayer) =>
-      status === 'All' ? true : status === '★ Saved' ? saved.includes(p.player_id) : (status === 'Rostered') === !!p.team_id;
+      status === '★ Saved' ? saved.includes(p.player_id) : (status === 'Rostered') === !!p.team_id;
     // passes(p, g): every filter group but g (for the counts in the sheet), or all of them.
     const passes = (p: LeaguePlayer, skip?: Group) =>
       (skip === 'pos' || anyOf(filters.pos, (v) => p.pos === v))
@@ -248,8 +271,8 @@ function PlayersList({ query }: { query?: string }) {
       .filter((p) => passes(p, g) && (g === 'pos' ? p.pos === v : g === 'owner' ? p.team_id === v
         : g === 'ends' ? endsOk(p, v, season) : g === 'type' ? typeOk(p, v) : true)).length;
     const salaries = inView.filter((p) => p.salary != null && passes(p, 'salary')).map((p) => p.salary as number);
-    return { rows: [...out].sort(SORTERS[filters.sort]), countFor, salaries };
-  }, [data, needle, status, filters, saved]);
+    return { rows: [...out].sort(SORTERS[sort]), countFor, salaries };
+  }, [data, needle, status, filters, saved, sort]);
 
   if (loading && !data) return <Loading label="marketplace" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
@@ -257,18 +280,30 @@ function PlayersList({ query }: { query?: string }) {
 
   // the sort lives on the page now, so it doesn't count as a filter
   const active = (Object.keys(NO_FILTERS) as (keyof Filters)[]).filter((k) => k !== 'sort' && filters[k].length > 0).length;
-  const sortBy = (sort: Sort) => { setFilters({ ...filters, sort }); setShown(PAGE); setMenu(false); };
+  const sortBy = (next: Sort) => { setFilters({ ...filters, sort: next }); setPicked(true); setShown(PAGE); setMenu(false); };
   const reset = () => { setFilters({ ...NO_FILTERS, sort: filters.sort }); setShown(PAGE); };
   const change = (f: Filters) => {
     setFilters(f);
     setShown(PAGE);
-    // Rostered-only picks move Free agents to Rostered; "FA now" needs free agents in view, so it moves to All.
+    // Rostered-only picks move Free agents to Rostered; "FA now" needs free agents in view, so it moves to Free agents.
     const fa = f.ends.includes(FA_NOW);
     const rosteredPick = ROSTERED_ONLY.some((k) => (k === 'ends' ? f.ends.some((v) => v !== FA_NOW) : f[k].length));
-    if (fa && (status === 'Rostered' || (status === 'Free agents' && rosteredPick))) setStatus('All');
+    if (fa && (status === 'Rostered' || (status === 'Free agents' && rosteredPick))) setStatus('Free agents');
     else if (!fa && status === 'Free agents' && rosteredPick) setStatus('Rostered');
   };
   const savedView = !needle && status === '★ Saved';
+  const acts = data.actions;
+  const actionFor = (p: LeaguePlayer): Action | null => {
+    if (!acts?.enabled) return null; // until the league leaves Sleeper the row keeps its games line
+    const who: SheetPlayer = { player_id: p.player_id, name: p.name, pos: p.pos, nfl_team: p.nfl_team };
+    if (p.is_mine) return { label: 'Drop', tone: 'drop', onPress: () => setDropOn(who) };
+    if (p.team_id) return { label: 'Trade', tone: 'trade', onPress: () => openTrade({ player_id: p.player_id, name: p.name, team_id: p.team_id }) };
+    const state = p.next?.state;
+    if (state === 'in' || state === 'post') return { label: 'Locked', tone: 'locked' };
+    if (acts.free_agency_open) return { label: 'Add $1', tone: 'add', onPress: () => setBidOn(who) };
+    const mine = acts.my_bids?.[p.player_id];
+    return mine != null ? { label: `Bid ${usd(mine)} ✓`, tone: 'mine', onPress: () => setBidOn(who) } : { label: 'Bid', tone: 'bid', onPress: () => setBidOn(who) };
+  };
 
   return (
     <>
@@ -300,7 +335,7 @@ function PlayersList({ query }: { query?: string }) {
         <View style={styles.listWrap}>
           <View style={styles.sortBar}>
             <Pressable onPress={() => setMenu((m) => !m)} hitSlop={8}>
-              <Text style={styles.sortText}>Sorted by <Text style={styles.sortOn}>{filters.sort} ▾</Text></Text>
+              <Text style={styles.sortText}>Sorted by <Text style={styles.sortOn}>{sort} ▾</Text></Text>
             </Pressable>
             <Text style={styles.sortHint}>bars = last 6 weeks</Text>
           </View>
@@ -308,21 +343,22 @@ function PlayersList({ query }: { query?: string }) {
             <View style={styles.menu}>
               {SORTS.map((o) => (
                 <Pressable key={o} onPress={() => sortBy(o)} style={styles.menuItem}>
-                  <Text style={[styles.menuText, o === filters.sort && styles.menuTextOn]}>{o}{o === filters.sort ? '  ✓' : ''}</Text>
+                  <Text style={[styles.menuText, o === sort && styles.menuTextOn]}>{o}{o === sort ? '  ✓' : ''}</Text>
                 </Pressable>
               ))}
             </View>
           ) : null}
           <View style={styles.head}>
             <Text style={[styles.headText, styles.headPlayer]}>PLAYER</Text>
-            <View style={styles.headBig}><Text style={[styles.headText, styles.headGold]} numberOfLines={1}>{SORT_HEAD[filters.sort]}</Text></View>
+            <View style={styles.headBig}><Text style={[styles.headText, styles.headGold]} numberOfLines={1}>{SORT_HEAD[sort]}</Text></View>
           </View>
           <View style={styles.list}>
             {rows.slice(0, shown).map((p) => (
               <PlayerRow
                 key={p.player_id}
                 p={p}
-                sort={filters.sort}
+                sort={sort}
+                action={actionFor(p)}
                 line={p.team_id
                   ? `${p.is_mine ? 'You' : shortOwner(p.owner_name ?? '')}${p.salary != null ? ` · ${money(p.salary)}` : ''}${p.years_left ? ` · ${p.years_left}y` : ''}`
                   : null}
@@ -344,6 +380,8 @@ function PlayersList({ query }: { query?: string }) {
           <Text style={styles.planText}>Plan these moves with the GM ›</Text>
         </Pressable>
       ) : null}
+      <BidSheet player={bidOn} onClose={() => setBidOn(null)} onDone={refresh} />
+      <DropSheet player={dropOn} onClose={() => setDropOn(null)} onDone={refresh} />
       <FilterSheet
         open={sheet}
         onClose={() => setSheet(false)}
@@ -621,6 +659,20 @@ const styles = StyleSheet.create({
   barMissed: { height: 2, backgroundColor: colors.line },
   barBye: { height: 0, borderTopWidth: 1, borderStyle: 'dashed', borderColor: colors.muted, backgroundColor: 'transparent', opacity: 0.6 },
   barNext: { height: 6, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line },
+  act: { width: 58, borderRadius: 9, paddingVertical: 4, alignItems: 'center', marginTop: 5, borderWidth: 1, borderColor: 'transparent' },
+  actText: { fontSize: 11, fontWeight: '800' },
+  act_bid: { backgroundColor: colors.gold },
+  actText_bid: { color: colors.bg },
+  act_mine: { borderColor: colors.gold },
+  actText_mine: { color: colors.gold },
+  act_add: { backgroundColor: colors.green },
+  actText_add: { color: colors.text },
+  act_drop: { borderColor: '#A94A4A' },
+  actText_drop: { color: '#E08A8A' },
+  act_trade: { backgroundColor: '#7A5BC9' },
+  actText_trade: { color: colors.text },
+  act_locked: {},
+  actText_locked: { color: colors.muted, opacity: 0.7, fontWeight: '700' },
   big: { width: 68, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.row, paddingHorizontal: 4 },
   bigText: { fontSize: 19, fontWeight: '800' },
   bigSub: { color: colors.muted, fontSize: 9, fontWeight: '600', marginTop: 2 },

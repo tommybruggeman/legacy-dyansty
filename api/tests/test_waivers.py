@@ -18,7 +18,8 @@ def test_dead_cap_rules():
     seasons = [{"season": 2026, "cap_hit": 6, "obligation_status": "active"}, {"season": 2027, "cap_hit": 6, "obligation_status": "scheduled"},
                {"season": 2025, "cap_hit": 6, "obligation_status": "released"}]
     cost = waivers.dead_cap(seasons, 2026, 50)
-    assert cost == {"this_season": 3.0, "total": 6.0, "through": 2027}
+    assert cost == {"this_season": 3.0, "total": 6.0, "through": 2027,
+                    "by_season": [{"season": 2026, "amount": 3.0, "salary": 6.0}, {"season": 2027, "amount": 3.0, "salary": 6.0}]}
     assert waivers.dead_cap_text(cost, 2026) == "$3 dead cap through 2027"
     one = waivers.dead_cap([{"season": 2026, "cap_hit": 1, "obligation_status": "active"}], 2026, 50)
     assert waivers.dead_cap_text(one, 2026) == "No dead cap"
@@ -41,3 +42,10 @@ def test_bids_view_open_and_results():
     res = out["results"][0]
     assert res["line"] == "Grady M outbid you for Puka Nacua: $32 to your $30"
     assert [b["bid"] for b in res["bids"]] == [32, 30] and res["bids"][0]["won"] and res["bids"][1]["mine"]
+
+
+def test_money_never_shows_one_decimal():
+    """Tommy's $5 x 2 years drop: $2.50 a season, never $2.5."""
+    five = [{"season": 2026, "cap_hit": 5, "obligation_status": "active"}, {"season": 2027, "cap_hit": 5, "obligation_status": "scheduled"}]
+    assert waivers.dead_cap_text(waivers.dead_cap(five, 2026, 50), 2026) == "$2.50 dead cap through 2027"
+    assert waivers.usd(3) == "$3" and waivers.usd(2.5) == "$2.50"

@@ -152,7 +152,7 @@ def test_trade_card_offers_an_opening_and_a_closing_option(monkeypatch):
 def test_settle_reports_the_leagues_refusal():
     move = gm_moves._new("bid", "bid:x", "Bid on X", [], [gm_moves.option("o1", "Bid $5", "GM pick", {"type": "bid", "player_id": "x", "bid": 5, "drop_player_id": None}, pick=True)])
     done = gm_moves.settle(FakeRPC("bid_over_budget"), league_id="L", season=2026, team_id="me", move=move, action="confirm", lineup_data=_data)
-    assert done["status"] == "failed" and done["result"] == "That's more FAAB than you have left."
+    assert done["status"] == "failed" and done["result"] == "That's more than the league's whole salary cap."
     assert gm_moves.settle(FakeRPC(), league_id="L", season=2026, team_id="me", move=move, action="dismiss", lineup_data=_data)["status"] == "dismissed"
 
 
