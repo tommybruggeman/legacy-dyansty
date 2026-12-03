@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { apiSend } from './api';
+import { markOpenedByLink } from './freshStart';
 
 // League alerts come straight from our server through Apple (no Expo push service): this phone's Apple device
 // token goes to POST /me/push-token with the phone's time zone (for quiet hours, 11 PM to 8 AM).
@@ -95,7 +96,10 @@ export function listenForTaps(): () => void {
       seenResponses.add(response.notification.request.identifier);
       track('push_open', { to: url ?? null, alert: kindOf(response) }, url ?? '/');
     }
-    if (url) router.push(url as never);
+    if (url) {
+      markOpenedByLink();
+      router.push(url as never);
+    }
   };
   Notifications.getLastNotificationResponseAsync().then(open).catch(() => {});
   const sub = Notifications.addNotificationResponseReceivedListener(open);
