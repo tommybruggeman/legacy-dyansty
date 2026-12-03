@@ -63,7 +63,7 @@ export default function Commissioner() {
         </Row>
       </Card>
       <OwnersCard teams={data.teams} onChange={refresh} />
-      <SwitchCard on={data.switch.enabled} fromWeek={data.switch.own_from_week} onChange={refresh} />
+      <SwitchCard on={data.switch.enabled} armed={!!data.switch.armed} test={!!data.switch.test} fromWeek={data.switch.own_from_week} onChange={refresh} />
     </Screen>
   );
 }
@@ -145,32 +145,39 @@ function TeamOwners({ team, onChange }: { team: CommishTeam; onChange: () => voi
   );
 }
 
-function SwitchCard({ on, fromWeek, onChange }: { on: boolean; fromWeek: number | null; onChange: () => void }) {
+function SwitchCard({ on, armed, test, fromWeek, onChange }: { on: boolean; armed: boolean; test: boolean; fromWeek: number | null; onChange: () => void }) {
   const [week, setWeek] = useState(fromWeek ? String(fromWeek) : '');
+  const w = week ? Number(week) : null;
+  // A real league arms: it goes live by itself the moment the week before is final (Tommy, 2026-12-03: week 15,
+  // never during week 14). A test league turns on right away so it can be tried early.
   const flip = (next: boolean) =>
     Alert.alert(
-      next ? 'Run the league in the app?' : 'Turn the app off?',
-      next ? 'Trades, waivers, pickups and lineups move into the app for every owner, and our own scoring takes over. Sleeper becomes a stats feed only.'
-           : 'Owners go back to making moves in Sleeper.',
+      !next ? 'Turn the app off?' : test ? 'Run the test league in the app?' : `Go live after Week ${w ? w - 1 : '…'}?`,
+      !next ? 'Owners go back to making moves in Sleeper.'
+        : test ? 'Lineups, bids and drops open here right away.'
+        : `Nothing changes until Week ${w ? w - 1 : '…'} is final. Then lineups, bids and drops move into the app for every owner, FAAB carries over from Sleeper, the Sleeper sync stops, and everyone gets a push.`,
       [{ text: 'Cancel', style: 'cancel' }, {
-        text: next ? 'Turn on' : 'Turn off', style: next ? 'default' : 'destructive',
-        onPress: () => apiSend('POST', '/commissioner/switch', { enabled: next, own_from_week: week ? Number(week) : null })
+        text: !next ? 'Turn off' : test ? 'Turn on' : 'Arm it', style: next ? 'default' : 'destructive',
+        onPress: () => apiSend('POST', '/commissioner/switch', { enabled: next, own_from_week: w })
           .then(onChange).catch((e) => Alert.alert("Didn't save", e.message)),
       }],
     );
+  const status = on ? 'On: lineups, bids and drops happen here'
+    : armed ? `Armed: goes live when Week ${fromWeek ? fromWeek - 1 : '…'} is final`
+    : 'Off: moves still happen in Sleeper';
   return (
-    <Card title="League switch" gold={on}>
+    <Card title="League switch" gold={on || armed}>
       <View style={styles.line}>
         <View style={ui.flex}>
           <Text style={ui.value}>Run the league in the app</Text>
-          <Text style={ui.sub}>{on ? 'On: trades, waivers and lineups happen here' : 'Off: moves still happen in Sleeper'}</Text>
+          <Text style={ui.sub}>{status}</Text>
         </View>
-        <Switch value={on} onValueChange={flip} trackColor={{ true: colors.gold }} />
+        <Switch value={on || armed} onValueChange={flip} trackColor={{ true: colors.gold }} />
       </View>
       <View style={styles.line}>
-        <Text style={[ui.value, ui.flex]}>Our own scoring from week</Text>
+        <Text style={[ui.value, ui.flex]}>First week in the app</Text>
         <TextInput style={[styles.input, styles.week]} value={week} onChangeText={(v) => setWeek(v.replace(/\D/g, '').slice(0, 2))}
-                   keyboardType="number-pad" placeholder="1" placeholderTextColor={colors.muted} />
+                   keyboardType="number-pad" placeholder="15" placeholderTextColor={colors.muted} />
       </View>
       <Note>The week only saves when you flip the switch.</Note>
     </Card>

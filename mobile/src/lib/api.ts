@@ -1029,7 +1029,7 @@ export type CommishTeam = {
   people: { user_id: string; email: string | null; role: string }[];
   invites: { id: string; email: string; role: string }[];
 };
-export type CommishHome = { season: number; activity?: boolean; teams: CommishTeam[]; switch: { enabled: boolean; own_from_week: number | null } };
+export type CommishHome = { season: number; activity?: boolean; teams: CommishTeam[]; switch: { enabled: boolean; armed?: boolean; test?: boolean; own_from_week: number | null; went_live_at?: string | null } };
 export type CommishField = { key: string; label: string; kind: 'money' | 'int' | 'pct' | 'bool' | 'text'; value: number | string | boolean | null };
 export type ScoringRow = { group: string; rule: string; key: string; points: number };
 export type CommishRules = { fields: CommishField[]; scoring: ScoringRow[] };

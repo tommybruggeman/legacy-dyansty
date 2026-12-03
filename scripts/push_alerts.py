@@ -71,6 +71,12 @@ class League:
         self.season = int(season.season)
         self.sid = season.sleeper_league_id
         self.sleeper_league = (league.sleeper.get(f"league/{self.sid}") or {}) if self.sid else {}
+        if self.sid:  # the app's weeks (lineups, rosters, our points, the bracket) answer every read below, like the API's
+            try:
+                from api import own_league
+                own_league.sync(client, league_id, self.sid, self.season)
+            except Exception as exc:
+                print(f"OWN_LEAGUE_ERROR {type(exc).__name__}", flush=True)
         self.name = _text(self.sleeper_league.get("name")) or "Legacy Dynasty"
         from api import game_week
         game_week.remember(client)  # our own game week: it moves on when the week's last game ends

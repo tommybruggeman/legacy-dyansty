@@ -13,7 +13,8 @@ ALERTS=1 (the live setup, replacing the e2-micro): each POST also runs one pass 
 loop (scripts/live_activity_watcher.py). The Live Activity loop stops as soon as no activity is running, so a quiet
 POST still answers within seconds and bills next to nothing. On calls at :00, :15, :30 and :45 it also runs the
 15-minute Sleeper sync (scripts/run_sleeper_sync.py then scripts/notify_trades.py, both safe to repeat), which the
-e2-micro used to run; GitHub's sleeper-sync.yml stays as a 4-hourly backup.
+e2-micro used to run; GitHub's sleeper-sync.yml stays as a 4-hourly backup. Every call also checks whether an armed
+league is due to go live (api/go_live.py: week 15 starts in the app the moment week 14 is final).
 """
 from __future__ import annotations
 
@@ -50,6 +51,25 @@ def _sleeper_sync() -> None:
         except Exception as exc:
             print(f"SYNC_ERROR {name} {type(exc).__name__}", flush=True)
             return
+
+
+def _go_live() -> None:
+    """Arm-and-wait league switch (api/go_live.py): a league armed for week N goes live by itself once week N-1 is
+    final, after one last Sleeper sync. A quiet call is one small read."""
+    try:
+        from supabase import create_client
+
+        from api import go_live
+        client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def last_sync(league_id: str) -> None:
+            subprocess.run([sys.executable, os.path.join(here, "run_sleeper_sync.py")], timeout=240,
+                           env={**os.environ, "LEGACY_LEAGUE_ID": league_id})
+
+        go_live.run(client, sync=last_sync)
+    except Exception as exc:
+        print(f"GO_LIVE_ERROR {type(exc).__name__}", flush=True)
 
 
 def _pick_horizon() -> None:
@@ -126,7 +146,8 @@ class Handler(BaseHTTPRequestHandler):
                 extras = []
                 if os.getenv("ALERTS") == "1":
                     stop = time.time() + float(os.getenv("MAX_MINUTES", "5.5")) * 60
-                    extras = [threading.Thread(target=_alerts), threading.Thread(target=_live_activities, args=(stop,))]
+                    extras = [threading.Thread(target=_alerts), threading.Thread(target=_live_activities, args=(stop,)),
+                              threading.Thread(target=_go_live)]
                     if time.gmtime().tm_min % 15 < 5:  # the :00/:15/:30/:45 calls (timers fire every 5 minutes)
                         extras.append(threading.Thread(target=_sleeper_sync))
                     if time.gmtime().tm_hour == 9 and time.gmtime().tm_min < 5:  # once a day, 9:00 UTC
