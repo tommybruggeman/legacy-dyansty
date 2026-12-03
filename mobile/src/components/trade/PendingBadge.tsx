@@ -4,19 +4,20 @@ import { Pressable } from '../Pressable';
 
 import { type Transactions, useApi } from '../../lib/api';
 
-// "3 Pending ›" next to your name on My Team: offers to answer, trades you sent and bids.
-// Hidden when nothing is pending (and always while trades in the app are off).
+// A small red circle with the count next to your name on My Team (Tommy, 2026-12-03: just "3", no "Pending"):
+// offers to answer, trades you sent and open bids. Tap it for Transactions. Hidden when nothing is pending
+// (and always while moves in the app are off).
 export function PendingBadge() {
   const { data } = useApi<Transactions>('/transactions');
   if (!data?.enabled || !data.pending) return null;
   return (
-    <Pressable onPress={() => router.push('/transactions')} hitSlop={8} style={styles.badge}>
-      <Text style={styles.text}>{`${data.pending} Pending ›`}</Text>
+    <Pressable onPress={() => router.push('/transactions')} hitSlop={10} style={styles.badge} accessibilityLabel={`${data.pending} pending moves`}>
+      <Text style={styles.text}>{data.pending > 99 ? '99+' : String(data.pending)}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  badge: { backgroundColor: '#D64545', borderRadius: 11, paddingHorizontal: 8, paddingVertical: 3 },
+  badge: { backgroundColor: '#E5484D', minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   text: { color: '#fff', fontSize: 12, fontWeight: '900' },
 });

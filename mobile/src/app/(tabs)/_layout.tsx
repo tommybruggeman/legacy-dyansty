@@ -3,7 +3,9 @@ import { Tabs } from 'expo-router';
 import { type ComponentProps } from 'react';
 import { StyleSheet, Text, View, type ColorValue } from 'react-native';
 
+import { type Transactions, useApi } from '../../lib/api';
 import { colors } from '../../lib/theme';
+import { useUnseen } from '../../lib/unseen';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -25,6 +27,9 @@ function FrontOfficeIcon({ focused }: { focused: boolean }) {
 export default function TabsLayout() {
   // The app always opens on Home (Tommy, 2026-11-20). It used to jump back into a Front Office chat
   // left in the last 30 minutes (lib/lastChat recentChat); that is off for now.
+  // The red number on My Team: trade offers and results you haven't opened yet (lib/unseen).
+  const { data: moves } = useApi<Transactions>('/transactions');
+  const unseen = useUnseen(moves).size;
   return (
     <Tabs
       screenOptions={{
@@ -36,7 +41,8 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: icon('home') }} />
-      <Tabs.Screen name="my-team" options={{ title: 'My Team', tabBarIcon: icon('shirt') }} />
+      <Tabs.Screen name="my-team" options={{ title: 'My Team', tabBarIcon: icon('shirt'), tabBarBadge: unseen ? (unseen > 9 ? '9+' : unseen) : undefined,
+        tabBarBadgeStyle: { backgroundColor: '#E5484D', color: '#fff', fontSize: 11, fontWeight: '800' } }} />
       <Tabs.Screen name="front-office" options={{ title: 'Front Office', tabBarIcon: ({ focused }) => <FrontOfficeIcon focused={focused} /> }} />
       <Tabs.Screen name="league" options={{ title: 'League', tabBarIcon: icon('trophy') }} />
       <Tabs.Screen name="market" options={{ title: 'Market', tabBarIcon: icon('cash') }} />

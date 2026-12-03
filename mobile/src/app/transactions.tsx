@@ -9,6 +9,7 @@ import { Back, Note, Screen, Title, firstName, ui } from '../components/ui';
 import { type BidResult, type Offer, type OfferPiece, type Transactions, apiSend, useApi } from '../lib/api';
 import { colors } from '../lib/theme';
 import { playerPath } from '../lib/playerPath';
+import { markSeen, moveIds, seenLoaded, useUnseen } from '../lib/unseen';
 
 export { ScreenError as ErrorBoundary } from '../components/ScreenState';
 
@@ -25,6 +26,14 @@ export default function TransactionsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [bids, setBids] = useState<BidResult | null>(null);
   const seen = useRef(false);
+  // New items keep a red dot while you're here; leaving marks them seen, which clears the My Team tab number.
+  const unseen = useUnseen(data);
+  const fresh = useRef<Set<string> | null>(null);
+  const latest = useRef(data);
+  latest.current = data;
+  if (data && fresh.current == null && seenLoaded()) fresh.current = unseen;
+  useFocusEffect(useCallback(() => () => { markSeen(moveIds(latest.current)); fresh.current = null; }, []));
+  const isNew = (id: string) => !!fresh.current?.has(id);
   useFocusEffect(useCallback(() => {
     if (seen.current) refresh();
     seen.current = true;
@@ -75,7 +84,7 @@ export default function TransactionsPage() {
 
       {data.needs_answer.length ? <Section title="Needs your answer" count={data.needs_answer.length} /> : null}
       {data.needs_answer.map((o) => (
-        <OfferCard key={o.id} offer={o} gold label={`${o.is_counter ? 'COUNTER' : 'FROM'} ${o.partner.toUpperCase()}`} right={ago(o.created_at)}>
+        <OfferCard key={o.id} offer={o} gold fresh={isNew(`offer:${o.id}`)} label={`${o.is_counter ? 'COUNTER' : 'FROM'} ${o.partner.toUpperCase()}`} right={ago(o.created_at)}>
           <View style={styles.buttons}>
             <Button label="Decline" onPress={() => act(o, 'decline')} disabled={busy === o.id} />
             <Button label="Counter" line onPress={() => counter(o)} disabled={busy === o.id} />
@@ -118,6 +127,7 @@ export default function TransactionsPage() {
               const good = r.status === 'accepted' || r.status === 'won';
               return (
                 <View key={r.id} style={[styles.result, i > 0 && styles.resultNext]}>
+                  {isNew(`${r.kind}:${r.id}:${r.status}`) ? <View style={styles.newDot} /> : null}
                   <View style={[styles.icon, { backgroundColor: good ? 'rgba(200,155,74,0.18)' : 'rgba(224,124,124,0.18)' }]}>
                     <Text style={[styles.iconText, { color: good ? colors.gold : '#E07C7C' }]}>{good ? '✓' : '✕'}</Text>
                   </View>
@@ -164,11 +174,12 @@ function Section({ title, count, right }: { title: string; count?: number; right
   );
 }
 
-function OfferCard({ offer, label, right, gold, children }: { offer: Offer; label: string; right: string; gold?: boolean; children: React.ReactNode }) {
+function OfferCard({ offer, label, right, gold, fresh, children }: { offer: Offer; label: string; right: string; gold?: boolean; fresh?: boolean; children: React.ReactNode }) {
   return (
     <View style={[styles.card, gold && styles.cardGold]}>
       <View style={styles.head}>
-        <Text style={styles.label}>{label}</Text>
+        {fresh ? <View style={styles.newDot} /> : null}
+        <Text style={[styles.label, ui.flex]}>{label}</Text>
         <Text style={right === 'WAITING' ? styles.waiting : ui.sub}>{right}</Text>
       </View>
       {/* Side by side, like the trade page: what you receive on the left, what they receive on the right. */}
@@ -209,6 +220,7 @@ function Button({ label, onPress, gold, line, disabled }: { label: string; onPre
 }
 
 const styles = StyleSheet.create({
+  newDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#E5484D', marginRight: 8 },
   section: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 10, marginBottom: 8 },
   sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
   bidAmount: { color: colors.gold, fontWeight: '800' },
