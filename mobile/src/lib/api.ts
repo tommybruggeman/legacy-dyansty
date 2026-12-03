@@ -991,7 +991,7 @@ export type Bid = { id: string; player: BidPlayer; bid: number; drop: BidPlayer 
 export type BidResult = { kind: 'bid'; id: string; status: 'won' | 'lost' | 'failed'; line: string; player: BidPlayer; bid: number;
   bids: { owner: string; bid: number; won: boolean; mine: boolean }[]; decided_at: string };
 export type TradeResult = Offer & { kind: 'trade'; line: string; sent_by_you: boolean };
-export type Transactions = { enabled: boolean; needs_answer: Offer[]; sent: Offer[]; bids: Bid[]; results: (TradeResult | BidResult)[]; pending: number };
+export type Transactions = { enabled: boolean; trades_open?: boolean; needs_answer: Offer[]; sent: Offer[]; bids: Bid[]; results: (TradeResult | BidResult)[]; pending: number };
 // The Bid / Add sheet for one free agent, and the Drop confirm (players carries each drop's dead cap).
 export type WaiverSheet = {
   enabled: boolean;

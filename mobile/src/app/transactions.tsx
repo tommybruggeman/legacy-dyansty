@@ -75,6 +75,8 @@ export default function TransactionsPage() {
     } },
   ]);
   // Revise a trade you sent (Tommy, 2026-12-03): the trade page opens with it filled in; sending replaces it.
+  // Past the deadline nothing can be sent or accepted: Counter, Accept and Revise are greyed; Decline and Cancel still work.
+  const closed = data?.trades_open === false;
   const revise = (offer: Offer) => router.push({ pathname: '/trade/[teamId]', params: { teamId: offer.partner_team_id, revise: offer.id, give: keys(offer.you_give), get: keys(offer.you_get) } });
   const counter = (offer: Offer) => router.push({ pathname: '/trade/[teamId]', params: { teamId: offer.partner_team_id, parent: offer.id, give: keys(offer.you_give), get: keys(offer.you_get) } });
 
@@ -89,17 +91,17 @@ export default function TransactionsPage() {
         <OfferCard key={o.id} offer={o} gold fresh={isNew(`offer:${o.id}`)} label={`${o.is_counter ? 'COUNTER' : 'FROM'} ${o.partner.toUpperCase()}`} right={ago(o.created_at)}>
           <View style={styles.buttons}>
             <Button label="Decline" onPress={() => act(o, 'decline')} disabled={busy === o.id} />
-            <Button label="Counter" line onPress={() => counter(o)} disabled={busy === o.id} />
-            <Button label="Accept" gold onPress={() => act(o, 'accept')} disabled={busy === o.id} />
+            <Button label="Counter" line onPress={() => counter(o)} disabled={busy === o.id || closed} />
+            <Button label="Accept" gold onPress={() => act(o, 'accept')} disabled={busy === o.id || closed} />
           </View>
         </OfferCard>
       ))}
 
       {data.sent.length ? <Section title="Pending trades you sent" count={data.sent.length} /> : null}
       {data.sent.map((o) => (
-        <OfferCard key={o.id} offer={o} label={`TO ${o.partner.toUpperCase()}`} right="PENDING" onPress={() => revise(o)}>
+        <OfferCard key={o.id} offer={o} label={`TO ${o.partner.toUpperCase()}`} right="PENDING" onPress={closed ? undefined : () => revise(o)}>
           <View style={styles.buttons}>
-            <Button label="Revise" gold onPress={() => revise(o)} disabled={busy === o.id} />
+            <Button label="Revise" gold onPress={() => revise(o)} disabled={busy === o.id || closed} />
             <Button label="Cancel trade" onPress={() => act(o, 'cancel')} disabled={busy === o.id} />
           </View>
         </OfferCard>

@@ -14,6 +14,7 @@ import { useUnseen } from '../../lib/unseen';
 import { nameMatches } from '../../lib/players';
 import { colors } from '../../lib/theme';
 import { useTargets } from '../../lib/targets';
+import { useTradesOpen } from '../../lib/tradesOpen';
 import { playerPath } from '../../lib/playerPath';
 
 const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K'] as const;
@@ -97,7 +98,7 @@ function MyMovesBar() {
 
 // The button under the big number (Tommy, 2026-12-03, Market only): Bid on a free agent (Bid $6 ✓ once you have a
 // bid in, Add $1 on Sunday after the 3 AM run, Locked once his game kicks off), Drop on yours, Trade on anyone else's.
-type Action = { label: string; tone: 'bid' | 'mine' | 'add' | 'drop' | 'trade' | 'locked'; onPress?: () => void };
+type Action = { label: string; tone: 'bid' | 'mine' | 'add' | 'drop' | 'trade' | 'closed' | 'locked'; onPress?: () => void };
 function ActionButton({ a }: { a: Action }) {
   const tone = styles[`act_${a.tone}` as const];
   const text = styles[`actText_${a.tone}` as const];
@@ -300,6 +301,7 @@ function PlayersList({ query }: { query?: string }) {
     return { rows: [...out].sort(SORTERS[sort]), countFor, salaries };
   }, [data, needle, status, filters, saved, sort]);
 
+  const tradesOpen = useTradesOpen();
   if (loading && !data) return <Loading label="marketplace" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
@@ -323,6 +325,7 @@ function PlayersList({ query }: { query?: string }) {
     if (!acts?.enabled) return null; // until the league leaves Sleeper the row keeps its games line
     const who: SheetPlayer = { player_id: p.player_id, name: p.name, pos: p.pos, nfl_team: p.nfl_team };
     if (p.is_mine) return { label: 'Drop', tone: 'drop', onPress: () => setDropOn(who) };
+    if (p.team_id && !tradesOpen) return { label: 'Trade', tone: 'closed' }; // past the deadline: grey, can't tap
     if (p.team_id) return { label: 'Trade', tone: 'trade', onPress: () => openTrade({ player_id: p.player_id, name: p.name, team_id: p.team_id }) };
     const state = p.next?.state;
     if (state === 'in' || state === 'post') return { label: 'Locked', tone: 'locked' };
@@ -702,6 +705,8 @@ const styles = StyleSheet.create({
   actText_drop: { color: '#E08A8A' },
   act_trade: { backgroundColor: '#7A5BC9' },
   actText_trade: { color: colors.text },
+  act_closed: { backgroundColor: colors.row, borderColor: colors.line },
+  actText_closed: { color: colors.muted, opacity: 0.6 },
   act_locked: {},
   actText_locked: { color: colors.muted, opacity: 0.7, fontWeight: '700' },
   big: { width: 68, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.row, paddingHorizontal: 4 },

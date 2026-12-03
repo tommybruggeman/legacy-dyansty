@@ -2008,8 +2008,16 @@ def answer_trade_offer(offer_id: str, action: str, owner: tuple[Client, Any] = D
     if action not in {"accept", "decline", "cancel"} or not trade_offers.is_uuid(offer_id):
         raise HTTPException(status_code=400, detail="Unknown action.")
     ctx = resolve_team(client, user)
-    if action == "accept" and not _trade_window(client, ctx["league_id"])["open"]:
-        raise HTTPException(status_code=400, detail=trade_offers.CLOSED)
+    if action == "accept":
+        win = _trade_window(client, ctx["league_id"])
+        if not win["open"]:
+            raise HTTPException(status_code=400, detail=trade_offers.CLOSED)
+        try:  # an offer sent before the deadline died with it, even after trading reopens
+            row = (client.table("trade_offers").select("status,created_at").eq("id", offer_id).limit(1).execute().data or [None])[0]
+        except Exception:
+            row = None
+        if row and trade_offers.expired(row, win):
+            raise HTTPException(status_code=400, detail="That offer expired at the trade deadline.")
     try:
         result = client.rpc("respond_trade_offer_authenticated", {"p_request": {"offer_id": offer_id, "action": action}}).execute().data
     except Exception as exc:
@@ -2026,7 +2034,13 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
     client, user = owner
     team = resolve_team(client, user)
     on = _transactions_on(client, team["league_id"])
-    empty = {"enabled": on, "needs_answer": [], "sent": [], "bids": [], "results": [], "pending": 0}
+    # Past the deadline every Trade button in the app is greyed out (Tommy, 2026-12-03); the app reads it here.
+    try:
+        win = _trade_window(client, team["league_id"])
+    except Exception:
+        win = None
+    trades_open = bool((win or {}).get("open", True))
+    empty = {"enabled": on, "trades_open": trades_open, "needs_answer": [], "sent": [], "bids": [], "results": [], "pending": 0}
     if not on or not team.get("team_id"):
         return empty
     try:
@@ -2036,7 +2050,7 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
         return empty
     owner_of = {t["team_id"]: t["owner_name"] for t in _league_team_rows(client, team["league_id"])}
     ids = [str(i.get("player_id")) for r in rows for i in (r.get("players") or []) if i.get("player_id")]
-    data = trade_offers.center(rows, str(team["team_id"]), owner_of, teams.player_info(client, ids))
+    data = trade_offers.center(rows, str(team["team_id"]), owner_of, teams.player_info(client, ids), win=win)
     data["results"] = [{**r, "line": trade_offers.result_line(r)} for r in data["results"]]
     try:
         claims = (client.table("app_waiver_claims").select("*").eq("league_id", team["league_id"])
@@ -2046,7 +2060,7 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
     bid_ids = [str(c.get(k)) for c in claims for k in ("player_id", "drop_player_id") if c.get(k)]
     bids = waivers.bids_view(claims, str(team["team_id"]), owner_of, teams.player_info(client, bid_ids))
     results = sorted(data["results"] + bids["results"], key=lambda r: str(r.get("decided_at") or ""), reverse=True)
-    return {"enabled": on, **data, "bids": bids["bids"], "results": results, "pending": data["pending"] + len(bids["bids"])}
+    return {"enabled": on, "trades_open": trades_open, **data, "bids": bids["bids"], "results": results, "pending": data["pending"] + len(bids["bids"])}
 
 
 # ---- Pickups and drops ------------------------------------------------------------
