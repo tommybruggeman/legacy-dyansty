@@ -12,7 +12,6 @@ export function TradeBanner() {
   const offers = data?.enabled ? data.needs_answer : [];
   if (!offers.length) return null;
   const first = offers[0];
-  const names = (pieces: { name: string }[]) => pieces.map((p) => p.name).join(' + ') || 'nothing';
   return (
     <Pressable onPress={() => router.push('/transactions')} style={styles.banner}>
       <View style={styles.flex}>
@@ -20,7 +19,6 @@ export function TradeBanner() {
         <Text style={styles.title} numberOfLines={1}>
           {offers.length > 1 ? `${offers.length} trades are waiting on you` : `${first.partner} sent you a trade`}
         </Text>
-        <Text style={styles.sub} numberOfLines={1}>{`${names(first.you_get)} for ${names(first.you_give)}`}</Text>
       </View>
       <Text style={styles.go}>›</Text>
     </Pressable>
@@ -33,6 +31,5 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   eyebrow: { color: '#E5484D', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   title: { color: colors.text, fontSize: 16, fontWeight: '800', marginTop: 3 },
-  sub: { color: colors.muted, fontSize: 12, marginTop: 3 },
   go: { color: colors.gold, fontSize: 26, fontWeight: '800', marginLeft: 10 },
 });

@@ -36,7 +36,7 @@ function grade(gives: number, gets: number) {
 // Two columns side by side: what you receive and what they receive. "+ Add" opens a sheet with that team's players
 // and picks. After the league's trade deadline it shows only the closed screen.
 export default function TradePage() {
-  const { teamId, add, give, get, parent, from } = useLocalSearchParams<{ teamId: string; add?: string; give?: string; get?: string; parent?: string; from?: string }>();
+  const { teamId, add, give, get, parent, revise, from } = useLocalSearchParams<{ teamId: string; add?: string; give?: string; get?: string; parent?: string; revise?: string; from?: string }>();
   const { data, error, loading, reload } = useApi<TradeBuilder>(`/trade-builder/${teamId}${add ? `?add=${add}` : ''}`);
   const [mine, setMine] = useState<Set<string>>(() => ids(give));
   const [theirs, setTheirs] = useState<Set<string>>(() => new Set([...ids(get), ...(add ? [`p:${add}`] : [])]));
@@ -113,6 +113,14 @@ export default function TradePage() {
         get_cap: capBody(cap.them),
         parent_offer_id: parent ?? null,
       });
+      // A revised trade replaces the one you sent: the new offer goes out first, then the old one is cancelled.
+      if (revise) {
+        try {
+          await apiSend('POST', `/trade-offers/${revise}/cancel`);
+        } catch {
+          Alert.alert('Revised offer sent', 'Your earlier offer could not be cancelled. Cancel it on Transactions.');
+        }
+      }
       router.replace('/transactions');
     } catch (e) {
       Alert.alert('Offer not sent', e instanceof Error ? e.message : 'Try again.');
@@ -124,7 +132,7 @@ export default function TradePage() {
   return (
     <Screen>
       <Back label="Back" />
-      <Title eyebrow={parent ? 'COUNTER OFFER' : undefined}>Trade</Title>
+      <Title eyebrow={parent ? 'COUNTER OFFER' : revise ? 'REVISE OFFER' : undefined}>Trade</Title>
       <View style={styles.heads}>
         <View style={styles.head}><Avatar uri={data.me.avatar} name={data.me.team_name || data.me.owner_name} size={30} /><Text style={styles.headText} numberOfLines={1}>{`${me} Receives`}</Text></View>
         <View style={styles.swapGap} />
@@ -152,7 +160,7 @@ export default function TradePage() {
       </View>
 
       <Pressable disabled={!ready || sending} onPress={send} style={[styles.send, (!ready || sending) && styles.sendOff]}>
-        <Text style={styles.sendText}>{sending ? 'Sending…' : data.enabled ? (parent ? 'Send counter' : 'Send offer') : 'Open in Sleeper'}</Text>
+        <Text style={styles.sendText}>{sending ? 'Sending…' : data.enabled ? (parent ? 'Send counter' : revise ? 'Send revised offer' : 'Send offer') : 'Open in Sleeper'}</Text>
       </Pressable>
 
       <AddSheet

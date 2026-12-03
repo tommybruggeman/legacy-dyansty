@@ -47,7 +47,7 @@ export default function TransactionsPage() {
     const words = { accept: ['Accept this trade?', 'It goes through right away.'], decline: ['Decline this trade?', `${offer.partner} will see it was declined.`], cancel: ['Cancel this offer?', ''] }[action];
     Alert.alert(words[0], words[1], [
       { text: 'Not now', style: 'cancel' },
-      { text: action === 'accept' ? 'Accept' : action === 'decline' ? 'Decline' : 'Cancel offer', style: action === 'accept' ? 'default' : 'destructive', onPress: async () => {
+      { text: action === 'accept' ? 'Accept' : action === 'decline' ? 'Decline' : 'Cancel trade', style: action === 'accept' ? 'default' : 'destructive', onPress: async () => {
         setBusy(offer.id);
         try {
           await apiSend('POST', `/trade-offers/${offer.id}/${action}`);
@@ -74,6 +74,8 @@ export default function TransactionsPage() {
       }
     } },
   ]);
+  // Revise a trade you sent (Tommy, 2026-12-03): the trade page opens with it filled in; sending replaces it.
+  const revise = (offer: Offer) => router.push({ pathname: '/trade/[teamId]', params: { teamId: offer.partner_team_id, revise: offer.id, give: keys(offer.you_give), get: keys(offer.you_get) } });
   const counter = (offer: Offer) => router.push({ pathname: '/trade/[teamId]', params: { teamId: offer.partner_team_id, parent: offer.id, give: keys(offer.you_give), get: keys(offer.you_get) } });
 
   return (
@@ -93,10 +95,13 @@ export default function TransactionsPage() {
         </OfferCard>
       ))}
 
-      {data.sent.length ? <Section title="You sent" count={data.sent.length} /> : null}
+      {data.sent.length ? <Section title="Pending trades you sent" count={data.sent.length} /> : null}
       {data.sent.map((o) => (
-        <OfferCard key={o.id} offer={o} label={`TO ${o.partner.toUpperCase()}`} right="WAITING">
-          <View style={styles.buttons}><Button label="Cancel offer" onPress={() => act(o, 'cancel')} disabled={busy === o.id} /></View>
+        <OfferCard key={o.id} offer={o} label={`TO ${o.partner.toUpperCase()}`} right="PENDING" onPress={() => revise(o)}>
+          <View style={styles.buttons}>
+            <Button label="Revise" gold onPress={() => revise(o)} disabled={busy === o.id} />
+            <Button label="Cancel trade" onPress={() => act(o, 'cancel')} disabled={busy === o.id} />
+          </View>
         </OfferCard>
       ))}
 
@@ -174,13 +179,13 @@ function Section({ title, count, right }: { title: string; count?: number; right
   );
 }
 
-function OfferCard({ offer, label, right, gold, fresh, children }: { offer: Offer; label: string; right: string; gold?: boolean; fresh?: boolean; children: React.ReactNode }) {
+function OfferCard({ offer, label, right, gold, fresh, onPress, children }: { offer: Offer; label: string; right: string; gold?: boolean; fresh?: boolean; onPress?: () => void; children: React.ReactNode }) {
   return (
-    <View style={[styles.card, gold && styles.cardGold]}>
+    <Pressable disabled={!onPress} onPress={onPress} style={[styles.card, gold && styles.cardGold]}>
       <View style={styles.head}>
         {fresh ? <View style={styles.newDot} /> : null}
         <Text style={[styles.label, ui.flex]}>{label}</Text>
-        <Text style={right === 'WAITING' ? styles.waiting : ui.sub}>{right}</Text>
+        <Text style={right === 'WAITING' || right === 'PENDING' ? styles.waiting : ui.sub}>{right}</Text>
       </View>
       {/* Side by side, like the trade page: what you receive on the left, what they receive on the right. */}
       <View style={styles.cols}>
@@ -196,7 +201,7 @@ function OfferCard({ offer, label, right, gold, fresh, children }: { offer: Offe
       </View>
       {offer.note ? <Text style={[ui.sub, styles.note]}>{`“${offer.note}”`}</Text> : null}
       {children}
-    </View>
+    </Pressable>
   );
 }
 

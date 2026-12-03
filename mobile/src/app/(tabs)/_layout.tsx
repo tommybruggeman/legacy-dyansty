@@ -5,6 +5,7 @@ import { StyleSheet, Text, View, type ColorValue } from 'react-native';
 
 import { type Transactions, useApi } from '../../lib/api';
 import { colors } from '../../lib/theme';
+import { useUnseen } from '../../lib/unseen';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -28,7 +29,9 @@ export default function TabsLayout() {
   // left in the last 30 minutes (lib/lastChat recentChat); that is off for now.
   // A red dot on My Team only while a trade offer is waiting on your answer (Tommy, 2026-12-03).
   const { data: moves } = useApi<Transactions>('/transactions');
-  const tradeWaiting = !!moves?.enabled && moves.needs_answer.length > 0;
+  // Dot only for a trade offer to you that you haven't opened yet; it clears once you open it (Tommy, 2026-12-03).
+  const unseen = useUnseen(moves);
+  const tradeWaiting = !!moves?.enabled && moves.needs_answer.some((o) => unseen.has(`offer:${o.id}`));
   return (
     <Tabs
       screenOptions={{
