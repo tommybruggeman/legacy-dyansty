@@ -328,12 +328,34 @@ def _when(value: Any) -> datetime | None:
         return None
 
 
+def expired(row: Mapping[str, Any], win: Mapping[str, Any] | None, now: datetime | None = None) -> bool:
+    """A pending offer the deadline killed (Tommy, 2026-12-03): treated as declined and never shown or saved in
+    results. Every pending offer is dead while trades are closed, and after trading reopens so is any offer sent
+    before the reopen day."""
+    if not win or row.get("status") != "pending":
+        return False
+    if not win.get("open", True):
+        return True
+    reopens, created = win.get("reopens_on"), _when(row.get("created_at"))
+    if not reopens or created is None:
+        return False
+    try:
+        day = date.fromisoformat(str(reopens)[:10])
+    except ValueError:
+        return False
+    today = (now or datetime.now(timezone.utc)).astimezone(ET).date()
+    return day <= today and created.astimezone(ET).date() < day
+
+
 def center(rows: Iterable[Mapping[str, Any]], me: str, owner_of: Mapping[str, str], info: Mapping[str, Mapping[str, Any]],
-           now: datetime | None = None) -> dict[str, Any]:
-    """The transaction center: offers to answer, trades you sent, and the last week's results."""
+           now: datetime | None = None, win: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The transaction center: offers to answer, trades you sent, and the last week's results.
+    With the league's trade window, offers the deadline killed are left out entirely."""
     now = now or datetime.now(timezone.utc)
     needs, sent, results = [], [], []
     for r in sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True):
+        if expired(r, win, now):
+            continue
         mine_from = str(r.get("from_league_team_id")) == me
         partner_id = str(r.get("to_league_team_id") if mine_from else r.get("from_league_team_id"))
         you_get, you_give = [], []

@@ -147,3 +147,21 @@ def test_trades_stay_closed_until_the_monday_after_the_super_bowl():
     assert not closed["open"] and "Monday, Feb 15" in closed["message"]
     assert trade_offers.window("week 11", 18, 17, today=date(2027, 2, 15), reopens=reopens)["open"]
     assert trade_offers.window("week 11", 9, 17, today=date(2026, 11, 1), reopens=reopens)["open"]
+
+
+def test_pending_offers_die_at_the_deadline():
+    now = datetime(2026, 12, 3, 20, tzinfo=timezone.utc)
+    pending = {"id": "a", "status": "pending", "created_at": "2026-11-10T12:00:00Z", "from_league_team_id": "me",
+               "to_league_team_id": "t2", "players": [], "picks": []}
+    closed = {"open": False, "reopens_on": "2027-02-15"}
+    assert to.expired(pending, closed, now)
+    assert not to.expired({**pending, "status": "accepted"}, closed, now)
+    assert to.center([pending], "me", {"t2": "B"}, {}, now=now, win=closed)["sent"] == []
+    # After trading reopens, offers sent before the reopen day stay dead; new ones are fine.
+    later = datetime(2027, 2, 20, 20, tzinfo=timezone.utc)
+    reopened = {"open": True, "reopens_on": "2027-02-15"}
+    assert to.expired(pending, reopened, later)
+    assert not to.expired({**pending, "created_at": "2027-02-16T12:00:00Z"}, reopened, later)
+    # In season (reopen day still ahead) nothing expires.
+    assert not to.expired(pending, {"open": True, "reopens_on": "2027-02-15"}, now)
+    assert len(to.center([pending], "me", {"t2": "B"}, {}, now=now, win={"open": True})["sent"]) == 1
