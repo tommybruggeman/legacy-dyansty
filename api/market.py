@@ -130,8 +130,12 @@ def all_players(
     fa_limit: int = FA_IN_SEARCH,
     keep_ids: Iterable[str] = (),
     kickers: bool = True,
+    own_rosters: bool = False,
 ) -> dict[str, Any]:
     """Every rostered player plus the best free agents, for league-wide search and filters.
+
+    own_rosters: the league runs in the app (league_app_transactions.enabled), so our contracts alone say who is
+    rostered and taxi/IR come from them; Sleeper rosters, which no longer change, are ignored.
 
     Sleeper rosters say who is rostered (taxi and IR included) and on which team;
     contract rows add salary, years left and rookie deals. Free agents are the
@@ -143,7 +147,7 @@ def all_players(
     by_team = {t["team_id"]: t for t in league_teams}
     sleeper_team: dict[str, dict[str, Any]] = {}
     designation: dict[str, str] = {}
-    for roster in sleeper_rosters:
+    for roster in ([] if own_rosters else sleeper_rosters):
         team = by_roster.get(roster.get("roster_id"))
         for key in ("players", "taxi", "reserve"):
             for pid in roster.get(key) or []:
@@ -155,6 +159,9 @@ def all_players(
                 if key != "players":
                     designation[pid] = "taxi" if key == "taxi" else "ir"
     contracts = {_text(r.get("sleeper_player_id")): r for r in state.get("roster", []) if _text(r.get("sleeper_player_id"))}
+    if own_rosters:
+        from services.team_roster_state import roster_designation
+        designation = {pid: d for pid, r in contracts.items() if (d := roster_designation(r))}
     players = {_text(p.get("sleeper_id")): p for p in pool if _text(p.get("sleeper_id"))}
     mine = _text(my_team_id)
 

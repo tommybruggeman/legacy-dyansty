@@ -768,6 +768,9 @@ export type LeaguePlayers = {
   season: number; last_season: number; season_started: boolean; players: LeaguePlayer[]; owners: LeagueOwner[];
   plan_question?: string; // the ★ Saved chip's GM question (from build 38)
   positions?: string[]; // positions this league starts, so no kicker filter in a league without one (from build 39)
+  // The Bid / Drop / Trade button under each row (from 2026-12): my open bids by player, Sunday free agency, and
+  // offseason (no games left), which makes every chip sort by Points.
+  actions?: { enabled: boolean; free_agency_open: boolean; my_bids: Record<string, number>; offseason: boolean };
 };
 export type ExpiringPlayer = {
   player_id: string; name: string; pos: string; nfl_team: string; owner_name: string; team_id: string; salary: number;
@@ -993,14 +996,18 @@ export type Transactions = { enabled: boolean; needs_answer: Offer[]; sent: Offe
 export type WaiverSheet = {
   enabled: boolean;
   season: number;
-  faab_left: number;
+  faab_left: number; // older servers: FAAB; now cap space left, floored at $0
+  cap_left?: number; // cap space left this season (can be negative): what a bid comes out of (from 2026-12)
+  salary_cap?: number;
+  roster_count?: number;
+  roster_slots?: number;
   free_agency_open: boolean;
   next_run: string;
   my_bid: { id: string; bid: number; drop_player_id: string | null } | null;
   roster_full: boolean;
   locked: boolean;
   players: (BidPlayer & { salary: number; dead_cap_text: string; designation: 'taxi' | 'ir' | null; locked: boolean;
-    dead_cap: { this_season: number; total: number; through: number | null } })[];
+    dead_cap: { this_season: number; total: number; through: number | null; by_season?: { season: number; amount: number; salary: number }[] } })[];
 };
 
 // Settings (behind the initials circle on Home).

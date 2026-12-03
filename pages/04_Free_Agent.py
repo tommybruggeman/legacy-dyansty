@@ -804,7 +804,9 @@ def _cached_league_players(league_id: str, team_id: str, active_season: int, con
     """The app's Market > Players list (api.market.all_players), so the website and app show the same players."""
     client = _sb(st.session_state.get("sb_access_token"))
     season = SeasonResolver(client).get_active_season(league_id)
-    rosters = app_sleeper.get(f"league/{season.sleeper_league_id}/rosters") or [] if season.sleeper_league_id else []
+    from api import trade_offers as app_trade_offers
+    own = app_trade_offers.enabled(service_client(), league_id)  # in the app, our contracts alone say who is rostered
+    rosters = app_sleeper.get(f"league/{season.sleeper_league_id}/rosters") or [] if season.sleeper_league_id and not own else []
     result = app_market.all_players(
         app_market.player_pool(service_client()),
         load_team_state(client, league_id, active_season),
@@ -813,6 +815,7 @@ def _cached_league_players(league_id: str, team_id: str, active_season: int, con
         rosters,
         team_id,
         keep_ids=list(saved_ids),
+        own_rosters=own,
     )
     if season.sleeper_league_id:  # this week, last 3, games, rank and game state: the same numbers as the app's Market
         try:

@@ -2,8 +2,7 @@
 
 The commissioner arms the league switch (league_app_transactions.armed) with the first app week (own_from_week).
 Every few minutes the live watcher calls run(): once our own game week (api/game_week.py) shows the week before
-own_from_week is final, it gathers each team's FAAB left and last lineup from Sleeper one final time, then hands both
-to go_live_handoff (supabase/migrations/20261228_go_live_after_week.sql), which seeds them, pauses the Sleeper sync
+own_from_week is final, it gathers each team's last lineup from Sleeper one final time, then hands it to go_live_handoff (supabase/migrations/20261228_go_live_after_week.sql), which seeds it, pauses the Sleeper sync
 and turns the switch on in one transaction. Then every owner gets one push. A league that isn't due costs one read.
 """
 from __future__ import annotations
@@ -18,22 +17,6 @@ def due(row: Mapping[str, Any], week_state: Mapping[str, Any] | None) -> bool:
     if not row.get("armed") or row.get("enabled") or not row.get("own_from_week") or not week_state:
         return False
     return int(week_state.get("last_final") or 0) >= int(row["own_from_week"]) - 1
-
-
-def faab_rows(teams: list[Mapping[str, Any]], rosters: list[Mapping[str, Any]], budget: float | None) -> list[dict[str, Any]]:
-    """[{league_team_id, amount}]: the league's waiver budget minus what each Sleeper roster has spent."""
-    if not budget:
-        return []
-    by_roster = {int(r["roster_id"]): r for r in rosters if r.get("roster_id") is not None}
-    out = []
-    for t in teams:
-        try:
-            roster = by_roster[int(t["sleeper_roster_id"])]
-        except (KeyError, TypeError, ValueError):
-            continue
-        used = float(((roster.get("settings") or {}).get("waiver_budget_used")) or 0)
-        out.append({"league_team_id": str(t["id"]), "amount": round(float(budget) - used, 2)})
-    return out
 
 
 def lineup_rows(teams: list[Mapping[str, Any]], matchups: list[Mapping[str, Any]], slots: list[str]) -> list[dict[str, Any]]:
@@ -78,7 +61,7 @@ def go_live_alert(*, season: int, week: int, league_name: str | None) -> alerts.
 
 
 def handoff(client: Any, league_id: str, row: Mapping[str, Any], *, get: Callable[..., Any]) -> dict[str, Any]:
-    """Gather the last Sleeper FAAB and lineups, then flip the league live in one database call."""
+    """Gather the last Sleeper lineups, then flip the league live in one database call."""
     from api import lineups
     from league_ai.settings_store import load_settings
 
@@ -87,13 +70,9 @@ def handoff(client: Any, league_id: str, row: Mapping[str, Any], *, get: Callabl
     season, sid = int(active.season), str(active.sleeper_league_id or "")
     week = int(row["own_from_week"])
     teams = client.table("league_teams").select("id,sleeper_roster_id").eq("league_id", league_id).execute().data or []
+    # No FAAB carries over: bids come out of each team's cap space (Tommy, 2026-12-03), so p_faab stays empty.
     faab, lineup = [], []
     if sid:  # a league with no Sleeper league just goes live with nothing to carry over
-        try:
-            info = get(f"league/{sid}", ttl=60) or {}
-            faab = faab_rows(teams, get(f"league/{sid}/rosters", ttl=60) or [], (info.get("settings") or {}).get("waiver_budget"))
-        except Exception as exc:
-            print(f"GO_LIVE_FAAB_ERROR {type(exc).__name__}", flush=True)
         try:
             slots = lineups.starter_slots(load_settings(client, league_id).roster_positions)
             lineup = lineup_rows(teams, get(f"league/{sid}/matchups/{week - 1}", ttl=60) or [], slots)
