@@ -90,6 +90,12 @@ export default function TradePage() {
   const capBody = (c: CapByYear) => Object.fromEntries(capYears(c).map((y) => [String(y), c[y]]));
   // The read never names a winner (Tommy, 2026-11-17): "Even", or nothing.
   const lean = g?.lean === 'fair' ? 'Even' : '';
+  // Tapping the GM read opens the GM with this exact trade to talk over (Tommy, 2026-12-03).
+  const listOf = (side: { players: { name: string }[]; picks: { label: string }[] }, c: CapByYear) =>
+    [...side.players.map((p) => p.name), ...side.picks.map((p) => p.label), ...(capTotal(c) > 0 ? [`$${capTotal(c)} cap space`] : [])].join(', ') || 'nothing';
+  const askGm = () => router.navigate({ pathname: '/front-office', params: {
+    q: `Trade with ${data.them.owner_name}: I get ${listOf(picked.get, cap.them)}; ${them} gets ${listOf(picked.give, cap.me)}. Is this fair, and what would you change?`,
+    at: String(Date.now()) } });
 
   const toggle = (side: 'me' | 'them', key: string, alt?: string) => {
     const [set, setter] = side === 'me' ? [mine, setMine] : [theirs, setTheirs];
@@ -146,7 +152,7 @@ export default function TradePage() {
           onClearCap={() => setCap({ ...cap, me: {} })} onAdd={() => setAdding('me')} />
       </View>
 
-      <View style={styles.gm}>
+      <Pressable onPress={askGm} disabled={!assets} style={styles.gm}>
         <View style={styles.gmTop}><Text style={styles.gmTitle}>GM READ</Text><Text style={styles.gmLean}>{lean}</Text></View>
         {capAfter.map((c) => {
           const bad = (c.me ?? 0) < 0 || (c.them ?? 0) < 0;
@@ -157,7 +163,8 @@ export default function TradePage() {
             </Text>
           );
         })}
-      </View>
+        {assets ? <Text style={styles.gmAsk}>Talk it over with the GM ›</Text> : null}
+      </Pressable>
 
       <Pressable disabled={!ready || sending} onPress={send} style={[styles.send, (!ready || sending) && styles.sendOff]}>
         <Text style={styles.sendText}>{sending ? 'Sending…' : data.enabled ? (parent ? 'Send counter' : revise ? 'Send revised offer' : 'Send offer') : 'Open in Sleeper'}</Text>
@@ -392,6 +399,7 @@ const styles = StyleSheet.create({
   gmTop: { flexDirection: 'row', justifyContent: 'space-between' },
   gmTitle: { color: colors.gold, fontSize: 11, fontWeight: '900', letterSpacing: 1.3 },
   gmLean: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  gmAsk: { color: colors.gold, fontSize: 13, fontWeight: '800', marginTop: 8 },
   capLine: { textAlign: 'center', marginTop: 6 },
   capBad: { color: '#E07C7C' },
   send: { backgroundColor: colors.gold, borderRadius: 14, paddingVertical: 13, alignItems: 'center', marginTop: 10, marginBottom: 20 },
