@@ -2026,7 +2026,12 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
     client, user = owner
     team = resolve_team(client, user)
     on = _transactions_on(client, team["league_id"])
-    empty = {"enabled": on, "needs_answer": [], "sent": [], "bids": [], "results": [], "pending": 0}
+    # Past the deadline every Trade button in the app is greyed out (Tommy, 2026-12-03); the app reads it here.
+    try:
+        trades_open = bool(_trade_window(client, team["league_id"]).get("open", True))
+    except Exception:
+        trades_open = True
+    empty = {"enabled": on, "trades_open": trades_open, "needs_answer": [], "sent": [], "bids": [], "results": [], "pending": 0}
     if not on or not team.get("team_id"):
         return empty
     try:
@@ -2046,7 +2051,7 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
     bid_ids = [str(c.get(k)) for c in claims for k in ("player_id", "drop_player_id") if c.get(k)]
     bids = waivers.bids_view(claims, str(team["team_id"]), owner_of, teams.player_info(client, bid_ids))
     results = sorted(data["results"] + bids["results"], key=lambda r: str(r.get("decided_at") or ""), reverse=True)
-    return {"enabled": on, **data, "bids": bids["bids"], "results": results, "pending": data["pending"] + len(bids["bids"])}
+    return {"enabled": on, "trades_open": trades_open, **data, "bids": bids["bids"], "results": results, "pending": data["pending"] + len(bids["bids"])}
 
 
 # ---- Pickups and drops ------------------------------------------------------------
