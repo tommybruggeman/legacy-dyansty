@@ -80,3 +80,22 @@ def test_dead_cap_index_counts_seasons_charged():
     idx = activity.dead_cap_index([state(2026, [a, b]), state(2027, [a]), state(2028, [])])
     assert idx[("T1", "11")] == {"amount": 3.0, "through": 2027}
     assert idx[("T2", "jake ferguson")] == {"amount": 2.0, "through": 2026}
+
+
+def test_app_moves_group_add_with_its_drop_and_carry_the_winning_bid():
+    from api import activity
+    events = [
+        {"idempotency_key": "waiver:c1", "event_type": "signed", "player_id": "10", "league_team_id": "t1", "created_at": "2026-12-16T08:00:01+00:00"},
+        {"idempotency_key": "waiver-drop:c1", "event_type": "released", "player_id": "20", "league_team_id": "t1", "created_at": "2026-12-16T08:00:00+00:00"},
+        {"idempotency_key": "owner-add:u9", "event_type": "signed", "player_id": "30", "league_team_id": "t2", "created_at": "2026-12-20T15:00:00+00:00"},
+        {"idempotency_key": "owner-drop:u8", "event_type": "released", "player_id": "40", "league_team_id": "t2", "created_at": "2026-12-17T15:00:00+00:00"},
+        {"idempotency_key": "owner-drop:u8:dead-cap-event", "event_type": "dead_cap_created", "player_id": "40", "league_team_id": "t2", "created_at": "2026-12-17T15:00:00+00:00"},
+        {"idempotency_key": "sleeper:xyz", "event_type": "signed", "player_id": "50", "league_team_id": "t2", "created_at": "2026-12-17T15:00:00+00:00"},
+    ]
+    rows = activity.app_rows(events, {"c1": {"bid": 7}}, {"t1": "Tommy", "t2": "Dylan"},
+                             {"10": {"full_name": "A", "position": "WR"}}, "L", 2026, {15: "2026-12-21", 16: "2026-12-28"})
+    items = {i["id"]: i for i in activity.moves(rows)}
+    assert set(items) == {"c1", "u9", "u8"}
+    assert items["c1"]["type"] == "waiver" and items["c1"]["adds"][0]["faab"] == 7 and items["c1"]["drops"][0]["player_id"] == "20"
+    assert items["u9"]["type"] == "free_agent" and items["u8"]["type"] == "drop"
+    assert all(i["week"] == 15 for i in items.values())

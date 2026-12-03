@@ -336,11 +336,11 @@ function Closed({ window, from }: { window: TradeWindow; from?: string }) {
       <View style={styles.closed}>
         <View style={styles.lock}><Text style={styles.lockText}>🔒</Text></View>
         <Text style={styles.closedTitle}>Trades are closed</Text>
-        <Text style={styles.closedText}>{`The trade deadline was Week ${window.deadline_week}. Trading reopens the day after the championship.`}</Text>
+        <Text style={styles.closedText}>{window.message ?? `The trade deadline was Week ${window.deadline_week}. Trading reopens the Monday after the Super Bowl.`}</Text>
         <View style={styles.dates}>
           <View><Text style={styles.dateLabel}>DEADLINE</Text><Text style={styles.dateValue}>{`Week ${window.deadline_week}`}</Text></View>
           <View style={styles.dateLine} />
-          <View><Text style={styles.dateLabel}>REOPENS</Text><Text style={[styles.dateValue, styles.green]}>{`After Week ${window.reopens_after_week}`}</Text></View>
+          <View><Text style={styles.dateLabel}>REOPENS</Text><Text style={[styles.dateValue, styles.green]}>{window.reopens_label ?? `After Week ${window.reopens_after_week}`}</Text></View>
         </View>
         <Pressable onPress={() => router.back()} style={styles.backBtn}><Text style={styles.backText}>{from ? `Back to ${from}` : 'Go back'}</Text></Pressable>
       </View>

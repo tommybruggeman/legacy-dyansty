@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install dependencies
-        run: pip install supabase requests pandas
+        run: pip install -r api/requirements.txt pandas
       - name: Run league history sync
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

@@ -47,8 +47,7 @@ def render_trade_box(sb: Any, *, league_id: str, season: int, my_team_id: str, s
         st.markdown(
             f"<div style='text-align:center;padding:26px 8px'><div style='font-size:40px'>🔒</div>"
             f"<div style='font-size:24px;font-weight:900;margin:8px 0'>Trades are closed</div>"
-            f"<div style='opacity:.75'>The trade deadline was Week {window['deadline_week']}. "
-            f"Trading reopens the day after the championship (after Week {window['reopens_after_week']}).</div></div>",
+            f"<div style='opacity:.75'>{window.get('message') or 'The trade deadline has passed.'}</div></div>",
             unsafe_allow_html=True)
         return
     rows = _team_rows(sb, league_id)

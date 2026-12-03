@@ -493,6 +493,10 @@ def moves(sleeper_id: str, roster_id: int | None, weeks: int) -> dict[str, int]:
     return {"moves": total, "trades": trades}
 
 
+# IR takes only a player with an injury designation (Tommy, 2026-12-03), checked in persist_injured_reserve_assignment_authenticated.
+IR_NOT_INJURED = "Only a player with an injury tag (Q, D, Out, IR, PUP or Suspended) can go on IR."
+
+
 def faab(sleeper_id: str, lineup: dict[str, Any]) -> dict[str, Any] | None:
     """Sleeper FAAB left this season: the league's waiver budget minus what this roster has spent."""
     budget = _f(((sleeper.get(f"league/{sleeper_id}") or {}).get("settings") or {}).get("waiver_budget"))

@@ -1475,12 +1475,23 @@ def commissioner_remove_member(member_user_id: str, owner: tuple[Client, Any] = 
 def commissioner_switch(body: CommishSwitch, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
     client, user = owner
     ctx = _commissioner_ctx(client, user)
-    result = _commish_call(commissioner.set_switch, client, ctx["league_id"], body.enabled, body.own_from_week)
-    if body.enabled:  # FAAB moves into the app with the switch: each team starts with what it has left on Sleeper
+    from_week = body.own_from_week
+    if body.enabled and not from_week:  # arming needs a week: the first playoff week (Settings)
+        from league_ai.settings_store import load_settings
+        from_week = playoffs.rules_of(load_settings(client, ctx["league_id"]))["playoff_week_start"]
+    result = _commish_call(commissioner.set_switch, client, ctx["league_id"], body.enabled, from_week)
+    # A real league only arms here (it goes live by itself once the week before own_from_week is final, and the
+    # handoff in api/go_live.py seeds FAAB then). A test league goes live right away, so seed it now.
+    if body.enabled and (result or {}).get("enabled"):
         try:
             commissioner.seed_faab(client, ctx["league_id"], int(ctx["season"]), league.sleeper_league_id(client, ctx["league_id"]))
         except Exception as exc:
             print(f"APP_FAAB_SEED_ERROR {type(exc).__name__}", flush=True)
+        try:  # the bid tie order (reverse standings)
+            from api import go_live
+            go_live.save_priority(client, ctx["league_id"], league.sleeper_league_id(client, ctx["league_id"]), int(ctx["season"]))
+        except Exception as exc:
+            print(f"APP_PRIORITY_ERROR {type(exc).__name__}", flush=True)
     cache.clear()
     return {"ok": True, "switch": result}
 
@@ -1615,6 +1626,8 @@ def place_on_ir(body: IrRequest, owner: tuple[Client, Any] = Depends(owner_clien
             "normal_annual_charge": float(row.get("contract_cap_hit") or row.get("cap_hit") or 0),
         }}).execute()
     except Exception as exc:
+        if "ir_not_injured" in str(exc):
+            raise HTTPException(status_code=400, detail=teams.IR_NOT_INJURED)
         raise HTTPException(status_code=400, detail=f"IR move was not saved: {exc}")
     cache.forget("state", ctx["league_id"])
     return {"ok": True}

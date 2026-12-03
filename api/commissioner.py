@@ -114,8 +114,14 @@ def overview(client: Any, league_id: str) -> dict[str, Any]:
                          for p in people if str(p.get("league_team_id")) == t["team_id"]]
         row["invites"] = [{"id": i["id"], "email": i["email"], "role": i["role"]} for i in invites if str(i.get("league_team_id")) == t["team_id"]]
         out.append(row)
-    switch = (client.table("league_app_transactions").select("enabled,own_from_week").eq("league_id", league_id).limit(1).execute().data or [{}])[0]
-    return {"teams": out, "switch": {"enabled": bool(switch.get("enabled")), "own_from_week": switch.get("own_from_week")}}
+    try:
+        switch = (client.table("league_app_transactions").select("enabled,armed,own_from_week,went_live_at").eq("league_id", league_id)
+                  .limit(1).execute().data or [{}])[0]
+    except Exception:  # before the go-live SQL (20261228) runs
+        switch = (client.table("league_app_transactions").select("enabled,own_from_week").eq("league_id", league_id).limit(1).execute().data or [{}])[0]
+    test = bool((client.table("leagues").select("is_test").eq("id", league_id).limit(1).execute().data or [{}])[0].get("is_test"))
+    return {"teams": out, "switch": {"enabled": bool(switch.get("enabled")), "armed": bool(switch.get("armed")), "test": test,
+                                     "own_from_week": switch.get("own_from_week"), "went_live_at": switch.get("went_live_at")}}
 
 
 def add_player(client: Any, *, league_id: str, season: int, team_id: str, player_id: str, salary: float, years: int, notes: str) -> None:
