@@ -230,6 +230,42 @@ def drafts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def app_trade_cards(rows: Iterable[Mapping[str, Any]], season: int, week: int, owner_of: Mapping[str, str],
+                    contracts: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Accepted app trades -> the same trade cards as Sleeper trades (api/trade_feed.group's shape).
+    Cap space sent in the trade shows where Sleeper trades showed FAAB."""
+    out = []
+    for r in rows:
+        a, b = str(r.get("from_league_team_id")), str(r.get("to_league_team_id"))
+        sides = []
+        for team in (a, b):
+            got = [i for i in r.get("players") or [] if str(i.get("to_league_team_id")) == team]
+            gave = [i for i in r.get("players") or [] if str(i.get("from_league_team_id")) == team]
+            pay = lambda i: float((contracts.get(str(i.get("player_id"))) or {}).get("salary") or 0)  # noqa: E731
+            cap_in = sum(float(c.get("amount") or 0) for c in r.get("cap") or [] if str(c.get("to_league_team_id")) == team)
+            cap_out = sum(float(c.get("amount") or 0) for c in r.get("cap") or [] if str(c.get("from_league_team_id")) == team)
+            sides.append({
+                "owner": owner_of.get(team, "Another team"),
+                "players": [{"player_id": str(i.get("player_id")), "name": i.get("name") or "Player", "pos": "",
+                             "salary": pay(i) or None, "years": (contracts.get(str(i.get("player_id"))) or {}).get("years")} for i in got],
+                "picks": [{"label": str(i.get("label") or "Pick"), "original_owner": None}
+                          for i in r.get("picks") or [] if str(i.get("to_league_team_id")) == team],
+                "faab": round(cap_in - cap_out, 2),
+                "cap_change": round(sum(pay(i) for i in got) - sum(pay(i) for i in gave), 2),
+            })
+        at = str(r.get("decided_at") or "")
+        out.append({"id": f"app-{r.get('id')}", "season": season, "week": week, "date": at[:10], "at": at,
+                    "owners": [s["owner"] for s in sides], "sides": sides})
+    return out
+
+
+def app_trades(client: Any, league_id: str, season: int, week: int, league_teams: list[Mapping[str, Any]],
+               contracts: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    rows = client.rpc("read_league_trades_authenticated", {"p_league_id": league_id}).execute().data or []
+    owner_of = {str(t.get("team_id")): str(t.get("owner_name") or "") for t in league_teams}
+    return app_trade_cards(rows, season, week, owner_of, contracts)
+
+
 def feed(client: Any, league_id: str, sleeper_id: str, current: tuple[int, int], league_teams: list[Mapping[str, Any]],
          contracts: Mapping[str, Mapping[str, Any]], *, week: int, dead_cap: Mapping[tuple[str, str], Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Everything, newest first: {items, seasons}. current = (season, last finished week); week = this NFL week."""
@@ -254,6 +290,11 @@ def feed(client: Any, league_id: str, sleeper_id: str, current: tuple[int, int],
             print(f"ACTIVITY_APP_ERROR {type(exc).__name__}", flush=True)
     rows = merge(rows, live, season)
     trades = trade_feed.group([r for r in rows if r.get("kind") == "trade"])
+    if since:  # trades made in the app (Tommy: the league must be able to see all trades)
+        try:
+            trades += app_trades(client, league_id, season, week, league_teams, contracts)
+        except Exception as exc:
+            print(f"ACTIVITY_APP_TRADES_ERROR {type(exc).__name__}", flush=True)
     trade_feed.enrich(client, trades, sleeper_id, current, team_ids)
     items = trades + moves(rows) + drafts(rows)
     info = teams.player_info(client, {p["player_id"] for i in items if i["kind"] != "trade" for p in i.get("adds", []) + i.get("drops", []) + i.get("picks", [])})
