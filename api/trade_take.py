@@ -114,8 +114,13 @@ def take(f: Mapping[str, Any], *, key: tuple | None = None, sdk: Any = None, cli
 
         sdk = anthropic.Anthropic(api_key=api_key(), timeout=30.0, max_retries=1)
     started = time.monotonic()
-    resp = sdk.messages.create(model=MODEL, max_tokens=220, system=SYSTEM, messages=[{"role": "user", "content": prompt(f)}])
+    # Room for the model's own thinking before the few sentences: with a small cap it used every token thinking and
+    # wrote nothing, so the card fell back to the plain numbers (2026-12-04). Effort low keeps it fast and cheap.
+    resp = sdk.messages.create(model=MODEL, max_tokens=1500, system=SYSTEM, output_config={"effort": "low"},
+                               messages=[{"role": "user", "content": prompt(f)}])
     text = " ".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text").strip()
+    if not text:
+        print(f"TRADE_TAKE_EMPTY stop={getattr(resp, 'stop_reason', None)}", flush=True)
     u = usage.response_usage(resp)
     if client is not None:
         usage.record(client, usage.usage_row(league_id=league_id, user_id=user_id, feature=FEATURE, model=MODEL,
