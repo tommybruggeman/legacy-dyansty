@@ -1,23 +1,25 @@
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { apiSend, type Lineup, type Player } from '../../lib/api';
 import { colors } from '../../lib/theme';
 import { PlayerFace } from '../PlayerFace';
+import { useSwipeClose } from '../SwipeSheet';
 import { ui } from '../ui';
 
 // What the sheet was opened for: one starting slot, or a bench player looking for a slot.
 export type Picking = { kind: 'slot'; index: number } | { kind: 'bench'; player: Player } | null;
 
-// The gold slot chip next to each player on My Team. Tapping it opens the sheet; a lock shows once his game starts.
+// The gold slot chip next to each player on My Team. Tapping it opens the sheet.
 // Without onPress it's a plain read-only tag (other teams, or lineups still set in Sleeper).
-// waiting: a starter who hasn't played yet gets an outlined gold chip instead of a solid one (Tommy, 2026-11-30).
+// Hollow while he can still be swapped, filled in once his game starts and he's locked (Tommy, 2026-12-04: no padlock).
+// waiting: a starter who hasn't played yet gets the hollow chip (Tommy, 2026-11-30).
 export function SlotChip({ label, locked, bench, waiting, onPress }: { label: string; locked?: boolean; bench?: boolean; waiting?: boolean; onPress?: () => void }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} hitSlop={6} style={[styles.chip, bench && styles.chipBench, waiting && !bench && styles.chipWait, locked && styles.chipLocked]}>
-      <Text style={[styles.chipText, bench && styles.chipTextBench, waiting && !bench && styles.chipTextWait, locked && styles.chipTextLocked]}>{locked ? '🔒' : label}</Text>
+    <Pressable onPress={onPress} disabled={!onPress} hitSlop={6} style={[styles.chip, bench && styles.chipBench, waiting && !bench && !locked && styles.chipWait, locked && bench && styles.chipBenchLocked]}>
+      <Text style={[styles.chipText, bench && styles.chipTextBench, waiting && !bench && !locked && styles.chipTextWait, locked && bench && styles.chipTextBenchLocked]}>{label}</Text>
     </Pressable>
   );
 }
@@ -49,6 +51,7 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, onAppl
   onFailed?: () => void; // the save failed: put the old lineup back
 }) {
   const insets = useSafeAreaInsets();
+  const swipe = useSwipeClose(!!picking, onClose);
   const [saving, setSaving] = useState(false);
   const byId = new Map(players.filter((p) => p.player_id).map((p) => [p.player_id, p]));
   const posOf = (id: string) => byId.get(id)?.pos ?? '';
@@ -141,7 +144,7 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, onAppl
 
   const line = (r: Row) => (
     <Pressable key={r.key} disabled={r.disabled || saving} onPress={r.onPick} style={[styles.row, r.disabled && !r.current && styles.dim]}>
-      <SlotChip label={r.chip} bench={r.chip === 'BN'} locked={!!r.player && locked.has(r.player.player_id)} />
+      <SlotChip label={r.chip} bench={r.chip === 'BN'} locked={!!r.player && locked.has(r.player.player_id)} waiting />
       {r.player ? <PlayerFace name={r.player.name} team={r.player.nfl_team} pos={r.player.pos} /> : <View style={styles.emptyFace}><Text style={styles.emptyPlus}>+</Text></View>}
       <View style={ui.flex}>
         <Text style={ui.name} numberOfLines={1}>{r.player ? r.player.name : 'Empty'}</Text>
@@ -157,14 +160,14 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, onAppl
   return (
     <Modal visible={!!picking} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable style={styles.shade} onPress={onClose} />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+      <Animated.View {...swipe.handlers} style={[styles.sheet, { paddingBottom: insets.bottom + 12 }, swipe.style]}>
         <View style={styles.grab} />
         <View style={styles.head}>
           <Text style={styles.title}>{title}</Text>
           {saving ? <ActivityIndicator color={colors.gold} style={styles.headRight} /> : <Pressable onPress={onClose} hitSlop={10} style={styles.headRight}><Text style={ui.link}>Done</Text></Pressable>}
         </View>
         {blocked ? <Text style={styles.lockedNote}>His game has started, so this slot is locked for the week.</Text> : null}
-        <ScrollView>
+        <ScrollView {...swipe.scroll}>
           {pinned ? line(pinned) : null}
           <View style={styles.divider}><Text style={styles.dividerText}>{divider}</Text></View>
           {starters.map(line)}
@@ -173,7 +176,7 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, onAppl
           {!listed.length ? <Text style={[ui.sub, styles.subtitle]}>Nobody else on your roster fits this spot.</Text> : null}
           <Text style={[ui.sub, styles.subtitle]}>{`Week ${lineup.week} · players lock when their game kicks off`}</Text>
         </ScrollView>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -183,10 +186,10 @@ const styles = StyleSheet.create({
   chipBench: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line },
   chipWait: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.gold },
   chipTextWait: { color: colors.gold },
-  chipLocked: { backgroundColor: '#2A3A30' },
+  chipBenchLocked: { backgroundColor: colors.line, borderColor: colors.line },
+  chipTextBenchLocked: { color: colors.text },
   chipText: { color: colors.bg, fontSize: 12, fontWeight: '900' },
   chipTextBench: { color: colors.muted },
-  chipTextLocked: { fontSize: 12 },
   shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '78%', backgroundColor: '#0C2419', paddingHorizontal: 16, paddingTop: 10,
     borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderColor: colors.line },

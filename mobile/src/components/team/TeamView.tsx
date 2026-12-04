@@ -401,10 +401,11 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
   const week = team.week?.players ?? {};
   // Every row gets its slot tag; it's tappable only when this lineup is set in the app.
   const slotChip = (i: number) => editing && lineup ? (
-    <SlotChip label={lineup.slots[i]?.label ?? ''} locked={lineup.slots[i]?.locked} onPress={() => setPicking({ kind: 'slot', index: i })} />
+    // Once his game starts the chip fills in and does nothing when tapped (Tommy, 2026-12-04).
+    <SlotChip label={lineup.slots[i]?.label ?? ''} locked={lineup.slots[i]?.locked} onPress={lineup.slots[i]?.locked ? undefined : () => setPicking({ kind: 'slot', index: i })} />
   ) : <SlotChip label={starters[i]?.slot || starters[i]?.pos || ''} />;
   const benchChip = (p: Player) => editing ? (
-    <SlotChip label="BN" bench locked={lineup?.locked.includes(p.player_id)} onPress={() => setPicking({ kind: 'bench', player: p })} />
+    <SlotChip label="BN" bench locked={lineup?.locked.includes(p.player_id)} onPress={lineup?.locked.includes(p.player_id) ? undefined : () => setPicking({ kind: 'bench', player: p })} />
   ) : <SlotChip label="BN" bench />;
   return (
     <>

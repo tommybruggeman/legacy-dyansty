@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PlayerFace } from '../PlayerFace';
 import { Pressable } from '../Pressable';
+import { SheetScrollProvider, useSheetScroll, useSwipeClose } from '../SwipeSheet';
 import { ui } from '../ui';
 import { apiSend, type WaiverSheet, useApi } from '../../lib/api';
 import { colors } from '../../lib/theme';
@@ -32,13 +33,14 @@ const deadText = (p: Mine) => (p.dead_cap.total ? p.dead_cap_text : 'Free to dro
 
 function Sheet({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  const swipe = useSwipeClose(open, onClose);
   return (
     <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable style={styles.shade} onPress={onClose} />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+      <Animated.View {...swipe.handlers} style={[styles.sheet, { paddingBottom: insets.bottom + 12 }, swipe.style]}>
         <View style={styles.grab} />
-        {children}
-      </View>
+        <SheetScrollProvider value={swipe.scroll}>{children}</SheetScrollProvider>
+      </Animated.View>
     </Modal>
   );
 }
@@ -80,6 +82,7 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
   const [bid, setBid] = useState<string | null>(null);
   const [drop, setDrop] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const sheetScroll = useSheetScroll();
 
   if (!data) {
     return <View style={styles.wait}>{loading ? <ActivityIndicator color={colors.gold} /> : <Text style={ui.sub}>{error ?? 'Try again.'}</Text>}</View>;
@@ -165,7 +168,7 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
       {data.roster_full ? (
         <>
           <Text style={styles.label}>YOUR ROSTER IS FULL · PICK WHO TO DROP</Text>
-          <ScrollView style={styles.list}>
+          <ScrollView style={styles.list} {...sheetScroll}>
             {roster.map((p) => {
               const on = dropId === p.player_id;
               return (
