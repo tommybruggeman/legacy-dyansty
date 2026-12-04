@@ -32,6 +32,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Read-only: what Expo says about recent TestFlight submissions (run with server, ios and practice all off).
+  expo-status:
+    if: ${{ !inputs.server && !inputs.ios }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - name: Submission status
+        run: |
+          for id in b2b3a65e-16d2-4800-b2c1-4443487b171a 444bd4c2-7225-4ff8-b031-821ce756789c 435433e6-d072-4bfe-82d3-b47f9973bd9f; do
+            curl -s https://api.expo.dev/graphql -H "Authorization: Bearer $EXPO_TOKEN" -H 'Content-Type: application/json' \
+              -d "{\"query\":\"{ submissions { byId(submissionId: \\\"$id\\\") { id status createdAt updatedAt error { errorCode message } } } }\"}"
+            echo
+          done
   # Free: the engine's own numbers on the real league, no model calls (league_ai/practice_test.py). Prints rates only.
   practice:
     if: ${{ inputs.server && inputs.practice }}
