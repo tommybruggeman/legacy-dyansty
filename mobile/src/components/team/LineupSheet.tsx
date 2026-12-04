@@ -12,13 +12,14 @@ import { ui } from '../ui';
 // What the sheet was opened for: one starting slot, or a bench player looking for a slot.
 export type Picking = { kind: 'slot'; index: number } | { kind: 'bench'; player: Player } | null;
 
-// The gold slot chip next to each player on My Team. Tapping it opens the sheet; a lock shows once his game starts.
+// The gold slot chip next to each player on My Team. Tapping it opens the sheet.
 // Without onPress it's a plain read-only tag (other teams, or lineups still set in Sleeper).
-// waiting: a starter who hasn't played yet gets an outlined gold chip instead of a solid one (Tommy, 2026-11-30).
+// Hollow while he can still be swapped, filled in once his game starts and he's locked (Tommy, 2026-12-04: no padlock).
+// waiting: a starter who hasn't played yet gets the hollow chip (Tommy, 2026-11-30).
 export function SlotChip({ label, locked, bench, waiting, onPress }: { label: string; locked?: boolean; bench?: boolean; waiting?: boolean; onPress?: () => void }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} hitSlop={6} style={[styles.chip, bench && styles.chipBench, waiting && !bench && styles.chipWait, locked && styles.chipLocked]}>
-      <Text style={[styles.chipText, bench && styles.chipTextBench, waiting && !bench && styles.chipTextWait, locked && styles.chipTextLocked]}>{locked ? '🔒' : label}</Text>
+    <Pressable onPress={onPress} disabled={!onPress} hitSlop={6} style={[styles.chip, bench && styles.chipBench, waiting && !bench && !locked && styles.chipWait, locked && bench && styles.chipBenchLocked]}>
+      <Text style={[styles.chipText, bench && styles.chipTextBench, waiting && !bench && !locked && styles.chipTextWait, locked && bench && styles.chipTextBenchLocked]}>{label}</Text>
     </Pressable>
   );
 }
@@ -143,7 +144,7 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, onAppl
 
   const line = (r: Row) => (
     <Pressable key={r.key} disabled={r.disabled || saving} onPress={r.onPick} style={[styles.row, r.disabled && !r.current && styles.dim]}>
-      <SlotChip label={r.chip} bench={r.chip === 'BN'} locked={!!r.player && locked.has(r.player.player_id)} />
+      <SlotChip label={r.chip} bench={r.chip === 'BN'} locked={!!r.player && locked.has(r.player.player_id)} waiting />
       {r.player ? <PlayerFace name={r.player.name} team={r.player.nfl_team} pos={r.player.pos} /> : <View style={styles.emptyFace}><Text style={styles.emptyPlus}>+</Text></View>}
       <View style={ui.flex}>
         <Text style={ui.name} numberOfLines={1}>{r.player ? r.player.name : 'Empty'}</Text>
@@ -185,10 +186,10 @@ const styles = StyleSheet.create({
   chipBench: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line },
   chipWait: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.gold },
   chipTextWait: { color: colors.gold },
-  chipLocked: { backgroundColor: '#2A3A30' },
+  chipBenchLocked: { backgroundColor: colors.line, borderColor: colors.line },
+  chipTextBenchLocked: { color: colors.text },
   chipText: { color: colors.bg, fontSize: 12, fontWeight: '900' },
   chipTextBench: { color: colors.muted },
-  chipTextLocked: { fontSize: 12 },
   shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '78%', backgroundColor: '#0C2419', paddingHorizontal: 16, paddingTop: 10,
     borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderColor: colors.line },
