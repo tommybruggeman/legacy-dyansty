@@ -37,15 +37,16 @@ jobs:
     if: ${{ !inputs.server && !inputs.ios }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
     steps:
-      - uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - name: Trade take errors (error lines only)
+      - name: Submission status (builds 124, 123)
         run: |
-          gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="legacy-api" AND timestamp>="2026-12-04T04:58:00Z" AND (textPayload:"TRADE_TAKE" OR httpRequest.requestUrl:"/take" OR severity>=ERROR)' \
-            --project legacy-dynasty-25024 --limit 60 --format='value(timestamp,severity,httpRequest.status,httpRequest.requestUrl,textPayload)' | cut -c1-400
+          for id in 9de6ca90-ee8a-41fc-aa7c-53ca0d764857 9e095f9d-367a-400a-870e-863c651fa596; do
+            curl -s https://api.expo.dev/graphql -H "Authorization: Bearer $EXPO_TOKEN" -H 'Content-Type: application/json' \
+              -d "{\"query\":\"{ submissions { byId(submissionId: \\\"$id\\\") { id status createdAt updatedAt error { errorCode message } } } }\"}"
+            echo
+          done
   # Free: the engine's own numbers on the real league, no model calls (league_ai/practice_test.py). Prints rates only.
   practice:
     if: ${{ inputs.server && inputs.practice }}
