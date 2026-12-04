@@ -379,14 +379,25 @@ function pointsLabel(week: TeamWeek | null | undefined) {
 }
 
 function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange?: () => void; after?: ReactNode; onWeek?: (week: number | null) => void }) {
-  const lineup = team.lineup;
+  // A swap shows at once, like Sleeper: the sheet closes and the rows move right away while the save runs.
+  // The server's copy replaces this when it comes back, and a failed save puts the old lineup back.
+  const [shown, setShown] = useState<(string | null)[] | null>(null);
+  useEffect(() => { setShown(null); }, [team]);
+  const base = team.lineup;
+  const lineup = base && shown ? { ...base, slots: base.slots.map((s, i) => ({ ...s, player_id: shown[i] ?? null })) } : base;
   const editing = !!lineup?.enabled;
   const [showBench, setShowBench] = useState(editing && team.is_me);
   const [picking, setPicking] = useState<Picking>(null);
-  const { starters, taxi, ir } = team.roster;
+  const { taxi, ir } = team.roster;
   const mine = team.is_me;
+  const everyone = [...team.roster.starters, ...team.roster.bench].filter((p) => p.player_id);
+  const pool = new Map(everyone.map((p) => [p.player_id, p]));
+  const starters: Player[] = shown && base
+    ? shown.map((id, i) => ({ ...((id && pool.get(id)) || ({ player_id: '', name: 'Empty', pos: '', nfl_team: '', injury: null, salary: 0, contract_salary: 0, years_left: 0, designation: null, is_rookie: false, empty: true } as unknown as Player)), slot: base.slots[i]?.label }))
+    : team.roster.starters;
+  const ownBench = shown ? everyone.filter((p) => !shown.includes(p.player_id)) : team.roster.bench;
   // Other teams: taxi and IR players join the bench (tagged T and IR) instead of their own cards.
-  const bench = mine ? team.roster.bench : [...team.roster.bench, ...taxi, ...ir].filter((p, i, all) => all.findIndex((q) => q.player_id === p.player_id) === i);
+  const bench = mine ? ownBench : [...ownBench, ...taxi, ...ir].filter((p, i, all) => all.findIndex((q) => q.player_id === p.player_id) === i);
   const week = team.week?.players ?? {};
   // Every row gets its slot tag; it's tappable only when this lineup is set in the app.
   const slotChip = (i: number) => editing && lineup ? (
@@ -399,6 +410,7 @@ function RosterTab({ team, onChange, after, onWeek }: { team: TeamPage; onChange
     <>
       {editing && lineup ? (
         <LineupSheet lineup={lineup} players={[...starters, ...bench]} picking={picking} onClose={() => setPicking(null)} onSaved={() => onChange?.()}
+          onApply={setShown} onFailed={() => setShown(null)}
           game={(p) => <GameText p={p} w={week[p.player_id]} />} points={(p) => <Points p={p} w={week[p.player_id]} />} />
       ) : null}
       <Card title="Starters" right={onWeek && team.weeks?.length ? <WeekButton team={team} onWeek={onWeek} /> : pointsLabel(team.week)}>
