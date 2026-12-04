@@ -193,12 +193,12 @@ function OfferCard({ offer, label, right, gold, fresh, onPress, children }: { of
       <View style={styles.cols}>
         <View style={styles.col}>
           <Text style={styles.owner} numberOfLines={1}>You Receive</Text>
-          {offer.you_get.map((p, i) => <Piece key={`g${i}`} p={p} />)}
+          <Pieces items={offer.you_get} />
         </View>
         <Text style={styles.swap}>⇄</Text>
         <View style={styles.col}>
           <View style={styles.ownerRow}><Avatar name={offer.partner} size={20} /><Text style={styles.owner} numberOfLines={1}>{`${firstName(offer.partner)} Receives`}</Text></View>
-          {offer.you_give.map((p, i) => <Piece key={`y${i}`} p={p} />)}
+          <Pieces items={offer.you_give} />
         </View>
       </View>
       {offer.note ? <Text style={[ui.sub, styles.note]}>{`“${offer.note}”`}</Text> : null}
@@ -207,15 +207,39 @@ function OfferCard({ offer, label, right, gold, fresh, onPress, children }: { of
   );
 }
 
-function Piece({ p }: { p: OfferPiece }) {
+// One side of a trade, kept short (Tommy, 2026-12-03): players get a face tile, picks a slim row each, and all the
+// cap space folds into one slim row ("$2 a year · 2026-29") instead of a big tile per season.
+function Pieces({ items }: { items: OfferPiece[] }) {
+  const players = items.filter((p) => p.kind === 'player');
+  const picks = items.filter((p) => p.kind === 'pick');
+  const caps = items.filter((p) => p.kind === 'cap');
   return (
-    <Pressable disabled={p.kind !== 'player'} onPress={() => p.player_id && router.push(playerPath(p.player_id, p.name))} style={styles.piece}>
-      {p.kind === 'player'
-        ? <Headshot playerId={p.player_id} pos={p.pos} team={p.nfl_team} size={48} />
-        : <View style={styles.pick}><Text style={styles.pickText}>{p.kind === 'cap' ? '$' : 'PICK'}</Text></View>}
-      <Text style={styles.pieceName} numberOfLines={2}>{p.name}</Text>
-    </Pressable>
+    <>
+      {players.map((p, i) => (
+        <Pressable key={`p${i}`} onPress={() => p.player_id && router.push(playerPath(p.player_id, p.name))} style={styles.piece}>
+          <Headshot playerId={p.player_id} pos={p.pos} team={p.nfl_team} size={44} />
+          <Text style={styles.pieceName} numberOfLines={2}>{p.name}</Text>
+        </Pressable>
+      ))}
+      {picks.map((p, i) => (
+        <View key={`k${i}`} style={styles.slim}><Text style={styles.slimTag}>PICK</Text><Text style={styles.slimText} numberOfLines={1}>{p.name}</Text></View>
+      ))}
+      {caps.length ? <View style={styles.slim}><Text style={styles.slimTag}>CAP</Text><Text style={styles.slimText} numberOfLines={2}>{capLine(caps)}</Text></View> : null}
+    </>
   );
+}
+
+const capAmount = (c: OfferPiece) => c.amount ?? Number(c.name.replace(/[^0-9.]/g, ' ').trim().split(' ')[0] || 0);
+
+function capLine(caps: OfferPiece[]): string {
+  const rows = caps.map((c) => ({ amount: capAmount(c), season: c.season ?? null })).sort((a, b) => (a.season ?? 0) - (b.season ?? 0));
+  const amt = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(1)}`;
+  if (rows.length === 1) return rows[0].season ? `${amt(rows[0].amount)} in ${rows[0].season}` : `${amt(rows[0].amount)} cap space`;
+  const seasons = rows.map((r) => r.season ?? 0);
+  const same = rows.every((r) => r.amount === rows[0].amount);
+  const inRow = seasons.every((y, i) => i === 0 || y === seasons[i - 1] + 1);
+  if (same && inRow && seasons[0]) return `${amt(rows[0].amount)} a year · ${seasons[0]}-${String(seasons[seasons.length - 1]).slice(2)}`;
+  return rows.map((r) => `${amt(r.amount)} '${String(r.season ?? '').slice(2)}`).join(' · ');
 }
 
 function Button({ label, onPress, gold, line, disabled }: { label: string; onPress: () => void; gold?: boolean; line?: boolean; disabled?: boolean }) {
@@ -248,11 +272,12 @@ const styles = StyleSheet.create({
   ownerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   cols: { flexDirection: 'row', gap: 4, marginTop: 4 },
   col: { flex: 1, minWidth: 0 },
-  swap: { color: colors.gold, fontSize: 16, fontWeight: '900', alignSelf: 'center' },
+  swap: { color: colors.gold, fontSize: 16, fontWeight: '900', alignSelf: 'flex-start', marginTop: 44 },
   piece: { backgroundColor: '#0E201A', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 4, marginTop: 6, alignItems: 'center' },
   pieceName: { color: colors.text, fontSize: 12, fontWeight: '800', marginTop: 6, textAlign: 'center' },
-  pick: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.gold, alignItems: 'center', justifyContent: 'center' },
-  pickText: { color: colors.gold, fontSize: 8, fontWeight: '900' },
+  slim: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#0E201A', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginTop: 6 },
+  slimTag: { color: colors.gold, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  slimText: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '800' },
   split: { height: 1, backgroundColor: colors.row, marginVertical: 6 },
   note: { marginTop: 6, fontStyle: 'italic' },
   buttons: { flexDirection: 'row', gap: 8, marginTop: 10 },
