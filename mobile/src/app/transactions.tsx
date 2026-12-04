@@ -208,7 +208,7 @@ function OfferCard({ offer, label, right, gold, fresh, onPress, children }: { of
 }
 
 // One side of a trade, kept short (Tommy, 2026-12-03): players get a face tile, picks a slim row each, and all the
-// cap space folds into one slim row ("$2 a year · 2026-29") instead of a big tile per season.
+// cap space folds into one slim row ("$2/yr · 2026-29") instead of a big tile per season.
 function Pieces({ items }: { items: OfferPiece[] }) {
   const players = items.filter((p) => p.kind === 'player');
   const picks = items.filter((p) => p.kind === 'pick');
@@ -238,7 +238,7 @@ function capLine(caps: OfferPiece[]): string {
   const seasons = rows.map((r) => r.season ?? 0);
   const same = rows.every((r) => r.amount === rows[0].amount);
   const inRow = seasons.every((y, i) => i === 0 || y === seasons[i - 1] + 1);
-  if (same && inRow && seasons[0]) return `${amt(rows[0].amount)} a year · ${seasons[0]}-${String(seasons[seasons.length - 1]).slice(2)}`;
+  if (same && inRow && seasons[0]) return `${amt(rows[0].amount)}/yr · ${seasons[0]}-${String(seasons[seasons.length - 1]).slice(2)}`;
   return rows.map((r) => `${amt(r.amount)} '${String(r.season ?? '').slice(2)}`).join(' · ');
 }
 
