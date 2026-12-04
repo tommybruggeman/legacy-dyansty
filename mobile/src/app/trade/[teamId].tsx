@@ -1,7 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Animated, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
+import { useSwipeClose } from '../../components/SwipeSheet';
 
 import { Avatar, Headshot } from '../../components/Pictures';
 import { ErrorState, Loading } from '../../components/ScreenState';
@@ -292,10 +293,11 @@ function AddSheet({ visible, title, side, chosen, season, sender, cap, onToggle,
   const players = side.players.filter((p) => (pos === 'All' || p.pos === pos) && (!q || p.name.toLowerCase().includes(q)));
   const years = [...new Set(side.picks.map((p) => p.year))];
   const isOn = (p: TradeAsset) => chosen.has(p.contract_id) || chosen.has(`p:${p.player_id}`);
+  const swipe = useSwipeClose(visible, onClose);
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable style={styles.shade} onPress={onClose} />
-      <View style={styles.sheet}>
+      <Animated.View {...swipe.handlers} style={[styles.sheet, swipe.style]}>
         <View style={styles.grab} />
         <View style={styles.sheetTop}><Text style={styles.sheetTitle}>{title}</Text><Pressable onPress={onClose} hitSlop={8}><Text style={styles.done}>Done</Text></Pressable></View>
         <View style={styles.tabs}>
@@ -314,7 +316,7 @@ function AddSheet({ visible, title, side, chosen, season, sender, cap, onToggle,
           </>
         ) : null}
         {tab === 'Cap' ? <CapPicker cap={cap} side={side} sender={sender} season={season ?? new Date().getFullYear()} onCap={onCap} /> : null}
-        <ScrollView style={[styles.list, tab === 'Cap' && styles.hidden]} contentContainerStyle={{ paddingBottom: 30 }}>
+        <ScrollView style={[styles.list, tab === 'Cap' && styles.hidden]} contentContainerStyle={{ paddingBottom: 30 }} {...swipe.scroll}>
           {tab === 'Cap' ? null : tab === 'Players' ? players.map((p) => (
             <Pressable key={p.contract_id} onPress={() => onToggle(p.contract_id, `p:${p.player_id}`)} style={styles.row}>
               <Headshot playerId={p.player_id} pos={p.pos} team={p.nfl_team} size={40} />
@@ -339,7 +341,7 @@ function AddSheet({ visible, title, side, chosen, season, sender, cap, onToggle,
           {tab === 'Players' && !players.length ? <Text style={[ui.sub, styles.empty]}>No players match.</Text> : null}
           {tab === 'Picks' && !years.length ? <Text style={[ui.sub, styles.empty]}>No tradeable picks.</Text> : null}
         </ScrollView>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
