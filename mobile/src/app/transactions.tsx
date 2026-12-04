@@ -190,16 +190,18 @@ function OfferCard({ offer, label, right, gold, fresh, onPress, children }: { of
         <Text style={right === 'WAITING' || right === 'PENDING' ? styles.waiting : ui.sub}>{right}</Text>
       </View>
       {/* Side by side, like the trade page: what you receive on the left, what they receive on the right. */}
+      {/* Headers on their own row, so the ⇄ sits in the true middle of the two sides (Tommy, 2026-12-03). */}
       <View style={styles.cols}>
-        <View style={styles.col}>
-          <Text style={styles.owner} numberOfLines={1}>You Receive</Text>
-          <Pieces items={offer.you_get} />
-        </View>
-        <Text style={styles.swap}>⇄</Text>
+        <View style={styles.col}><Text style={styles.owner} numberOfLines={1}>You Receive</Text></View>
+        <View style={styles.swapGap} />
         <View style={styles.col}>
           <View style={styles.ownerRow}><Avatar name={offer.partner} size={20} /><Text style={styles.owner} numberOfLines={1}>{`${firstName(offer.partner)} Receives`}</Text></View>
-          <Pieces items={offer.you_give} />
         </View>
+      </View>
+      <View style={styles.cols}>
+        <View style={styles.col}><Pieces items={offer.you_get} /></View>
+        <View style={styles.swapMid}><View style={styles.swapDot}><Text style={styles.swapDotText}>⇄</Text></View></View>
+        <View style={styles.col}><Pieces items={offer.you_give} /></View>
       </View>
       {offer.note ? <Text style={[ui.sub, styles.note]}>{`“${offer.note}”`}</Text> : null}
       {children}
@@ -281,9 +283,12 @@ const styles = StyleSheet.create({
   waiting: { color: '#F0C674', fontSize: 11, fontWeight: '800' },
   owner: { color: colors.text, fontSize: 13, fontWeight: '900', marginVertical: 4, textAlign: 'center', flexShrink: 1 },
   ownerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  cols: { flexDirection: 'row', gap: 4, marginTop: 4 },
+  cols: { flexDirection: 'row', marginTop: 4 },
   col: { flex: 1, minWidth: 0 },
-  swap: { color: colors.gold, fontSize: 16, fontWeight: '900', alignSelf: 'flex-start', marginTop: 44 },
+  swapGap: { width: 30 },
+  swapMid: { width: 30, alignItems: 'center', justifyContent: 'center' },
+  swapDot: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, borderColor: colors.gold, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
+  swapDotText: { color: colors.gold, fontSize: 13, fontWeight: '900' },
   piece: { backgroundColor: '#0E201A', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 4, marginTop: 6, alignItems: 'center' },
   pieceName: { color: colors.text, fontSize: 12, fontWeight: '800', marginTop: 6, textAlign: 'center' },
   slim: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#0E201A', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginTop: 6 },
