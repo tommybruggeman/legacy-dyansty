@@ -221,9 +221,12 @@ function Pieces({ items }: { items: OfferPiece[] }) {
           <Text style={styles.pieceName} numberOfLines={2}>{p.name}</Text>
         </Pressable>
       ))}
-      {picks.map((p, i) => (
-        <View key={`k${i}`} style={styles.slim}><Text style={styles.slimTag}>PICK</Text><Text style={styles.slimText} numberOfLines={1}>{p.name}</Text></View>
-      ))}
+      {picks.length ? (
+        <View style={styles.capBox}>
+          <Text style={[styles.slimTag, styles.boxTag]}>{picks.length > 1 ? 'PICKS' : 'PICK'}</Text>
+          {picks.map((p, i) => <Text key={`k${i}`} style={styles.pickLine} numberOfLines={1}>{p.name}</Text>)}
+        </View>
+      ) : null}
       {caps.length ? <CapRow caps={caps} /> : null}
     </>
   );
@@ -237,7 +240,7 @@ function CapRow({ caps }: { caps: OfferPiece[] }) {
   const amt = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
   return (
     <View style={styles.capBox}>
-      <Text style={styles.slimTag}>CAP SPACE</Text>
+      <Text style={[styles.slimTag, styles.boxTag]}>CAP SPACE</Text>
       <View style={styles.capYears}>
         {rows.map((r, i) => (
           <View key={i} style={styles.capYear}>
@@ -284,8 +287,10 @@ const styles = StyleSheet.create({
   piece: { backgroundColor: '#0E201A', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 4, marginTop: 6, alignItems: 'center' },
   pieceName: { color: colors.text, fontSize: 12, fontWeight: '800', marginTop: 6, textAlign: 'center' },
   slim: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#0E201A', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginTop: 6 },
+  pickLine: { color: colors.text, fontSize: 14, fontWeight: '800', textAlign: 'center', marginTop: 4 },
+  boxTag: { textAlign: 'center' },
   capBox: { backgroundColor: '#0E201A', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginTop: 6 },
-  capYears: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, rowGap: 6 },
+  capYears: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginTop: 6, rowGap: 6 },
   capYear: { width: '25%', alignItems: 'center' },
   capSeason: { color: colors.muted, fontSize: 10, fontWeight: '700' },
   capAmt: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 1 },
