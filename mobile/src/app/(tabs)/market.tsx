@@ -197,9 +197,9 @@ function GameText({ next }: { next?: NextGame | null }) {
 
 const STATUSES = ['Free agents', 'Rostered', '★ Saved'] as const;
 type Status = (typeof STATUSES)[number];
-// Each chip opens on its own sort until you pick one (Tommy, 2026-12-03): PPG for free agents, Points for rostered
-// players, and Points everywhere once the season is over.
-const defaultSort = (status: Status, offseason: boolean): Sort => (!offseason && status === 'Free agents' ? 'PPG' : 'Points');
+// Each chip opens on its own sort until you pick one: this week's projected points for free agents (Tommy, 2026-12-04;
+// was PPG), Points for rostered players, and Points everywhere once the season is over.
+const defaultSort = (status: Status, offseason: boolean): Sort => (!offseason && status === 'Free agents' ? 'This week' : 'Points');
 // Salary is a range: the slider runs $1 to $45, and the top stop means $45 and up.
 const SAL_MIN = 1;
 const SAL_MAX = 45;
