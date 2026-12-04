@@ -195,7 +195,7 @@ export default function FrontOfficeScreen() {
       });
       if (got === 'none' && question && chat.current === mine) {
         setDraft(question);
-        setProblem('That answer got lost while the app was closed. Tap send to ask again.');
+        setProblem('That answer got lost. Tap send to ask again.');
       }
     } catch (e: any) {
       if (chat.current === mine) setProblem(e?.message ?? 'Something went wrong.');
@@ -275,6 +275,12 @@ export default function FrontOfficeScreen() {
         if (event.e === 'done') done = true;
         onEvent(event);
       });
+      if (!done && chat.current === mine) {
+        // The stream closed without an answer (the server restarted mid-answer, 2026-12-03): check for it,
+        // and say so if it's gone instead of leaving the question hanging with nothing under it.
+        follow(mine, question);
+        return;
+      }
     } catch (e: any) {
       if (started && !done && chat.current === mine) {
         // The connection dropped mid-answer (phone locked, app in the background).
