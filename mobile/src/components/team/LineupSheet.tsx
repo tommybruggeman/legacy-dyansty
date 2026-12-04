@@ -36,7 +36,7 @@ export function place(lineup: Lineup, ids: (string | null)[], posOf: (id: string
   return next;
 }
 
-export function LineupSheet({ lineup, players, picking, onClose, onSaved, game, points }: {
+export function LineupSheet({ lineup, players, picking, onClose, onSaved, onApply, onFailed, game, points }: {
   lineup: Lineup;
   players: Player[]; // starters and bench (everyone who can start)
   picking: Picking;
@@ -45,6 +45,8 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, game, 
   points?: (p: Player) => ReactNode;
   onClose: () => void;
   onSaved: () => void;
+  onApply?: (slots: (string | null)[]) => void; // show the new lineup now, before the save comes back
+  onFailed?: () => void; // the save failed: put the old lineup back
 }) {
   const insets = useSafeAreaInsets();
   const [saving, setSaving] = useState(false);
@@ -55,16 +57,22 @@ export function LineupSheet({ lineup, players, picking, onClose, onSaved, game, 
   const fits = (slot: string, id: string) => (lineup.fits[slot] ?? [slot]).includes(posOf(id));
 
   async function save(next: (string | null)[]) {
-    setSaving(true);
+    if (onApply) {
+      onApply(next);
+      onClose();
+    } else {
+      setSaving(true);
+    }
     try {
       if (lineup.commissioner_team_id) {
         await apiSend('POST', '/commissioner/lineup', { team_id: lineup.commissioner_team_id, week: lineup.week, slots: next });
       } else {
         await apiSend('POST', '/my-team/lineup', { week: lineup.week, slots: next });
       }
-      onClose();
+      if (!onApply) onClose();
       onSaved();
     } catch (e) {
+      onFailed?.();
       Alert.alert('Lineup not saved', e instanceof Error ? e.message : 'Try again.');
     } finally {
       setSaving(false);
