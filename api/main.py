@@ -953,6 +953,13 @@ def _team_page(client: Client, ctx: dict[str, Any], team_id: str, week: int | No
             "current_week": current}
 
 
+def contract_seasons(client: Client, league_id: str, ids: list[str]) -> list[dict[str, Any]]:
+    """Season rows for these contracts (contract_seasons is closed to direct reads; the checked SQL function reads it)."""
+    if not ids or not league_id:
+        return []
+    return client.rpc("read_contract_seasons_authenticated", {"p_league_id": league_id, "p_contract_ids": ids}).execute().data or []
+
+
 def _add_contract_lengths(client: Client, state: dict[str, Any], team_id: str) -> None:
     """Each of this team's contracts gets its full length (every season on the deal), for the Contracts tab dots
     (filled = years left, all dots = whole contract). Leaves rows alone when the read fails."""
@@ -961,7 +968,7 @@ def _add_contract_lengths(client: Client, state: dict[str, Any], team_id: str) -
     if not ids:
         return
     def load() -> dict[str, int]:
-        rows = client.table("contract_seasons").select("contract_id,season").in_("contract_id", ids).execute().data or []
+        rows = contract_seasons(client, str(state.get("league_id") or ""), ids)
         out: dict[str, int] = {}
         for r in rows:
             out[str(r["contract_id"])] = out.get(str(r["contract_id"]), 0) + 1
@@ -2102,7 +2109,7 @@ def waiver_sheet(player_id: str, owner: tuple[Client, Any] = Depends(owner_clien
             .eq("player_id", player_id).eq("status", "pending").limit(1).execute().data or [])
     roster = [r for r in state.get("roster", []) if str(r.get("league_team_id")) == me and r.get("contract_agreement_id")]
     ids = [str(r["contract_agreement_id"]) for r in roster]
-    seasons = client.table("contract_seasons").select("contract_id,season,cap_hit,salary,obligation_status").in_("contract_id", ids).execute().data if ids else []
+    seasons = contract_seasons(client, lid, ids)
     by_contract: dict[str, list[dict[str, Any]]] = {}
     for row in seasons or []:
         by_contract.setdefault(str(row["contract_id"]), []).append(row)

@@ -161,8 +161,8 @@ def contract_for(client: Any, league_id: str, player_id: str) -> dict[str, Any]:
     if not rows:
         raise ValueError("That player doesn't have a contract.")
     c = rows[0]
-    seasons = (client.table("contract_seasons").select("season,salary,obligation_status").eq("contract_id", c["id"])
-               .order("season").execute().data or [])
+    seasons = sorted(client.rpc("read_contract_seasons_authenticated", {"p_league_id": league_id, "p_contract_ids": [c["id"]]})
+                     .execute().data or [], key=lambda r: int(r["season"]))
     live = [s for s in seasons if s.get("obligation_status") in ("active", "scheduled")]
     return {"contract_id": c["id"], "team_id": c["league_team_id"], "end_season": c["end_season"],
             "seasons": [{"season": s["season"], "salary": float(s["salary"])} for s in live]}
