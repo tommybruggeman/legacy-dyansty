@@ -224,22 +224,30 @@ function Pieces({ items }: { items: OfferPiece[] }) {
       {picks.map((p, i) => (
         <View key={`k${i}`} style={styles.slim}><Text style={styles.slimTag}>PICK</Text><Text style={styles.slimText} numberOfLines={1}>{p.name}</Text></View>
       ))}
-      {caps.length ? <View style={styles.slim}><Text style={styles.slimTag}>CAP</Text><Text style={styles.slimText} numberOfLines={2}>{capLine(caps)}</Text></View> : null}
+      {caps.length ? <CapRow caps={caps} /> : null}
     </>
   );
 }
 
 const capAmount = (c: OfferPiece) => c.amount ?? Number(c.name.replace(/[^0-9.]/g, ' ').trim().split(' ')[0] || 0);
 
-function capLine(caps: OfferPiece[]): string {
+// Cap space as a little year-by-year strip (Tommy, 2026-12-03): each season its own column, year on top, amount under.
+function CapRow({ caps }: { caps: OfferPiece[] }) {
   const rows = caps.map((c) => ({ amount: capAmount(c), season: c.season ?? null })).sort((a, b) => (a.season ?? 0) - (b.season ?? 0));
-  const amt = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(1)}`;
-  if (rows.length === 1) return rows[0].season ? `${amt(rows[0].amount)} in ${rows[0].season}` : `${amt(rows[0].amount)} cap space`;
-  const seasons = rows.map((r) => r.season ?? 0);
-  const same = rows.every((r) => r.amount === rows[0].amount);
-  const inRow = seasons.every((y, i) => i === 0 || y === seasons[i - 1] + 1);
-  if (same && inRow && seasons[0]) return `${amt(rows[0].amount)}/yr · ${seasons[0]}-${String(seasons[seasons.length - 1]).slice(2)}`;
-  return rows.map((r) => `${amt(r.amount)} '${String(r.season ?? '').slice(2)}`).join(' · ');
+  const amt = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+  return (
+    <View style={styles.capBox}>
+      <Text style={styles.slimTag}>CAP SPACE</Text>
+      <View style={styles.capYears}>
+        {rows.map((r, i) => (
+          <View key={i} style={styles.capYear}>
+            <Text style={styles.capSeason}>{r.season ?? 'This year'}</Text>
+            <Text style={styles.capAmt}>{amt(r.amount)}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
 }
 
 function Button({ label, onPress, gold, line, disabled }: { label: string; onPress: () => void; gold?: boolean; line?: boolean; disabled?: boolean }) {
@@ -276,6 +284,11 @@ const styles = StyleSheet.create({
   piece: { backgroundColor: '#0E201A', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 4, marginTop: 6, alignItems: 'center' },
   pieceName: { color: colors.text, fontSize: 12, fontWeight: '800', marginTop: 6, textAlign: 'center' },
   slim: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#0E201A', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginTop: 6 },
+  capBox: { backgroundColor: '#0E201A', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginTop: 6 },
+  capYears: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, rowGap: 6 },
+  capYear: { width: '25%', alignItems: 'center' },
+  capSeason: { color: colors.muted, fontSize: 10, fontWeight: '700' },
+  capAmt: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 1 },
   slimTag: { color: colors.gold, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
   slimText: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '800' },
   split: { height: 1, backgroundColor: colors.row, marginVertical: 6 },
