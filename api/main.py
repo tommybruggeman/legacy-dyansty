@@ -1989,6 +1989,50 @@ class TradeOffer(BaseModel):
     get_cap: float | dict[str, float] = 0
 
 
+@app.post("/trade-builder/{team_id}/take")
+def trade_take_view(team_id: str, body: TradeOffer, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
+    """The GM's take on the trade being built: how it changes YOUR team, in a few sentences (api/trade_take.py)."""
+    from api import trade_take
+
+    client, user = owner
+    ctx = _season_context(client, user)
+    data = trade_builder(team_id, None, owner)
+    if not data["window"]["open"]:
+        raise HTTPException(status_code=400, detail="Trades are closed.")
+    me, them = data["me"], data["them"]
+    pick = lambda side, pieces: [x for x in side["players"] + side["picks"]  # noqa: E731
+                                 if any((p.contract_id and p.contract_id == x.get("contract_id")) or (p.pick_id and p.pick_id == x.get("pick_id")) for p in pieces)]
+    gives, gets = pick(me, body.give), pick(them, body.get)
+    if not gives and not gets:
+        return {"text": ""}
+    season = int(ctx["season"])
+    def this_year(c: Any) -> float:
+        years = trade_offers.cap_years(c)
+        return float(years.get(None, 0.0) + years.get(season, 0.0))
+    give_now, get_now = this_year(body.give_cap), this_year(body.get_cap)
+    rows, _, _, _ = _league_teams(client, ctx)
+    mine = next((t for t in rows if t["team_id"] == ctx["team_id"]), {})
+    record = f"{int(mine.get('wins') or 0)}-{int(mine.get('losses') or 0)}" if mine else None
+    place = f"{_ordinal(int(mine['rank']))} of {len(rows)}" if mine.get("rank") else None
+    f = trade_take.facts(
+        me=me, gives=gives, gets=gets, slots=[s for s in (ctx.get("slots") or []) if s not in {"BN", "IR", "TAXI"}], season=season,
+        record=record, place=place, partner=(them.get("owner_name") or "they").split(" ")[0],
+        cap_left={season: trade_take.cap_after(me.get("cap_space") or 0, gives, gets, get_now, give_now)},
+        their_cap_left={season: trade_take.cap_after(them.get("cap_space") or 0, gets, gives, give_now, get_now)},
+    )
+    key = trade_take.key_of(ctx["league_id"], ctx["team_id"], gives, gets, (body.give_cap, body.get_cap))
+    try:
+        out = trade_take.take(f, key=key, client=client, league_id=ctx["league_id"], user_id=str(user.id))
+    except Exception as exc:
+        print(f"TRADE_TAKE_FAILED {type(exc).__name__}", flush=True)
+        raise HTTPException(status_code=502, detail="The GM couldn't read this one just now.")
+    return {"text": out["text"]}
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 @app.post("/trade-offers")
 def send_trade_offer(body: TradeOffer, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
     """Send an offer (or a counter, with parent_offer_id). The database checks ownership, locks and the league switch."""

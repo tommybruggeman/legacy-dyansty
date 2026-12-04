@@ -38,7 +38,7 @@ ACTIONS: dict[str, str] = {
     "/my-team/lineup": "Set a lineup", "/front-office/chat/stream": "Asked the GM", "/front-office/chat": "Asked the GM",
     "/front-office/chat/add": "Added to a GM chat", "/front-office/report": "Reported a GM answer",
     "/front-office/moves/[id]/accept": "Took a GM move", "/front-office/moves/[id]/dismiss": "Dismissed a GM move",
-    "/trade-offers": "Sent a trade offer", "/trade-offers/[id]/accept": "Accepted a trade", "/trade-offers/[id]/decline": "Declined a trade",
+    "/trade-builder/[id]/take": "Read the GM take on a trade", "/trade-offers": "Sent a trade offer", "/trade-offers/[id]/accept": "Accepted a trade", "/trade-offers/[id]/decline": "Declined a trade",
     "/trade-offers/[id]/counter": "Countered a trade", "/trade-offers/[id]/cancel": "Cancelled a trade offer",
     "/waivers/bid": "Placed a waiver bid", "/waivers/bid/[id]/cancel": "Cancelled a bid", "/waivers/add": "Added a free agent",
     "/my-team/drop": "Dropped a player", "/my-team/ir": "Moved a player to IR", "DELETE /my-team/ir": "Took a player off IR",

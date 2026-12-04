@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 
@@ -56,6 +56,32 @@ export default function TradePage() {
     return { give: take(data.me, mine), get: take(data.them, theirs) };
   }, [data, mine, theirs]);
 
+  // The GM's take: a few sentences on how this trade changes your team (Tommy, 2026-12-03). It waits until you stop
+  // changing the trade for a moment, and the server remembers each trade for a few hours, so it stays cheap.
+  const takeBody = useMemo(() => {
+    if (!picked || !data?.them) return null;
+    const pieces = (s: NonNullable<typeof picked>['give']) => [...s.players.map((p) => ({ contract_id: p.contract_id })), ...s.picks.map((p) => ({ pick_id: p.pick_id }))];
+    const give = pieces(picked.give);
+    const get = pieces(picked.get);
+    if (!give.length && !get.length) return null;
+    return JSON.stringify({ to_team_id: data.them.team_id, give, get, give_cap: cap.me, get_cap: cap.them });
+  }, [picked, data, cap]);
+  const [gmTake, setGmTake] = useState<{ body: string; text: string | null; failed?: boolean } | null>(null);
+  useEffect(() => {
+    if (!takeBody || data?.window?.open === false) return;
+    let live = true;
+    const timer = setTimeout(async () => {
+      setGmTake({ body: takeBody, text: null });
+      try {
+        const out = await apiSend<{ text: string }>('POST', `/trade-builder/${teamId}/take`, JSON.parse(takeBody));
+        if (live) setGmTake({ body: takeBody, text: out.text || null, failed: !out.text });
+      } catch {
+        if (live) setGmTake({ body: takeBody, text: null, failed: true });
+      }
+    }, 900);
+    return () => { live = false; clearTimeout(timer); };
+  }, [takeBody, teamId, data?.window?.open]);
+
   if (loading && !data) return <Loading label="trade builder" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
@@ -92,7 +118,7 @@ export default function TradePage() {
   const capBody = (c: CapByYear) => Object.fromEntries(capYears(c).map((y) => [String(y), c[y]]));
   // "What this does for you" (Tommy, 2026-12-03: "Even" alone was too thin). Only your side, never a winner, and all
   // from numbers already on this page, so it costs nothing.
-  const forYou = ((): { key: string; text: string; bad?: boolean }[] => {
+  const facts = ((): { key: string; text: string; bad?: boolean }[] => {
     const lines: { key: string; text: string; bad?: boolean }[] = [];
     const ppgIn = picked.get.players.filter((p) => p.ppg != null);
     const ppgOut = picked.give.players.filter((p) => p.ppg != null);
@@ -115,6 +141,10 @@ export default function TradePage() {
     if (picked.get.picks.length) lines.push({ key: 'pr', text: `You get ${picked.get.picks.map((p) => p.label).join(', ')}` });
     return lines;
   })();
+  // With the GM's take showing, only the warnings stay as lines; without it (still reading, or it failed) the plain
+  // numbers show as before.
+  const takeNow = gmTake && gmTake.body === takeBody ? gmTake : null;
+  const forYou = takeNow?.text ? facts.filter((l) => l.bad) : facts;
   // The read never names a winner (Tommy, 2026-11-17): "Even", or nothing.
   const lean = g?.lean === 'fair' ? 'Even' : '';
   // Tapping the GM read opens the GM with this exact trade to talk over (Tommy, 2026-12-03).
@@ -180,7 +210,9 @@ export default function TradePage() {
       </View>
 
       <Pressable onPress={askGm} disabled={!assets} style={styles.gm}>
-        <View style={styles.gmTop}><Text style={styles.gmTitle}>WHAT THIS DOES FOR YOU</Text><Text style={styles.gmLean}>{lean}</Text></View>
+        <View style={styles.gmTop}><Text style={styles.gmTitle}>HOW THIS HELPS YOUR TEAM</Text><Text style={styles.gmLean}>{lean}</Text></View>
+        {takeNow?.text ? <Text style={styles.takeText}>{takeNow.text}</Text>
+          : assets && !takeNow?.failed ? <Text style={styles.takeWait}>The GM is reading this trade…</Text> : null}
         {forYou.map((l) => (
           <View key={l.key} style={styles.forRow}>
             <Text style={[styles.forDot, l.bad && styles.capBad]}>•</Text>
@@ -425,6 +457,8 @@ const styles = StyleSheet.create({
   forRow: { flexDirection: 'row', marginTop: 6 },
   forDot: { color: colors.gold, fontSize: 14, fontWeight: '900', width: 14 },
   forText: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 19 },
+  takeText: { color: colors.text, fontSize: 15, lineHeight: 21, marginTop: 8 },
+  takeWait: { color: colors.muted, fontSize: 14, fontStyle: 'italic', marginTop: 8 },
   gmAsk: { color: colors.gold, fontSize: 13, fontWeight: '800', marginTop: 8 },
   capLine: { textAlign: 'center', marginTop: 6 },
   capBad: { color: '#E07C7C' },
