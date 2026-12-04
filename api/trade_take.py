@@ -2,7 +2,7 @@
 "instead of what this does for you we should have ai analysis of the trade... how does this help my team").
 
 Everything the model sees is worked out here first (lineup points by position, long-term value, cap left), so the
-model only writes it up: one small Haiku call with no tools, about a fifth of a cent. The same trade asked again
+model only writes it up: one small Haiku call with no tools, about a hundredth of a cent. The same trade asked again
 within a few hours comes from memory and costs nothing. The app and the website both call `take`.
 
 Like every trade read here, it never says who wins or whether the deal is fair (Tommy, 2026-11-17).
