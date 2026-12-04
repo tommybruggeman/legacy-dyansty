@@ -685,6 +685,9 @@ def trade_offers(lg: League) -> None:
         elif o["status"] in ("accepted", "declined"):
             lg.send(alerts.trade_offer_answered(offer_id=o["id"], partner=name(o["to_league_team_id"]), accepted=o["status"] == "accepted"),
                     lg.team_users(o["from_league_team_id"]))
+            if o["status"] == "accepted":  # the rest of the league hears about every app trade, like Sleeper trades
+                parties = set(lg.team_users(o["from_league_team_id"])) | set(lg.team_users(o["to_league_team_id"]))
+                lg.send(alerts.trade_completed(trade_id=f"app-{o['id']}", league_name=lg.name), [u for u in lg.everyone() if u not in parties])
 
 
 def sleeper_moves(lg: League) -> None:
