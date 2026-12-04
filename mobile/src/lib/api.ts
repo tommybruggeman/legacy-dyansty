@@ -61,8 +61,13 @@ export async function apiSend<T>(method: 'POST' | 'DELETE', path: string, body?:
   }));
   const result = await response.json().catch(() => null);
   if (!response.ok) throw failure(response.status, result);
+  // A move (trade, bid, drop, lineup, commissioner change) changes what other pages show: badges, banners,
+  // My moves, rosters. Every page loaded before it reloads quietly the next time it's in view (Tommy, 2026-12-03).
+  if (MOVE_PATHS.test(path)) staleBefore = Date.now();
   return result as T;
 }
+
+const MOVE_PATHS = /^\/(trade-offers|waivers|my-team|commissioner|home\/decisions|front-office\/moves|me\/league)\b/;
 
 // Posts as the signed-in owner and reads a newline-delimited JSON stream,
 // calling onEvent for each line as it arrives.
