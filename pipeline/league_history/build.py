@@ -121,6 +121,8 @@ def build_draft_events(league_id: str, season: int, draft: Mapping[str, Any], pi
     rows = []
     draft_type = to_text(draft.get("type")) or "draft"
     when = _ts(draft.get("start_time") or draft.get("last_picked"))
+    # whose pick each slot was before any trades (so a traded pick can be followed to the player it became)
+    slot_owner = {str(k): v for k, v in (draft.get("slot_to_roster_id") or {}).items()}
     for pk in picks:
         pid = to_text(pk.get("player_id"))
         meta = pk.get("metadata") or {}
@@ -132,7 +134,8 @@ def build_draft_events(league_id: str, season: int, draft: Mapping[str, Any], pi
         label = f"{season} {'rookie ' if draft_type == 'linear' or 'rookie' in str(draft.get('metadata') or {}).lower() else ''}draft {rnd}.{slot:02d}" if rnd and slot else f"{season} draft pick {overall}"
         rows.append({"league_id": league_id, "event_id": f"sleeper:draft:{draft.get('draft_id')}:{overall or pid}", "kind": "draft_pick", "season": season, "week": 0, "occurred_at": when, "owner_name": owner,
                      "counterparty_names": [], "player_name": name, "player_id": pid, "position": pos, "faab_bid": amount, "contract_salary": amount, "contract_years": None,
-                     "details": {"round": rnd, "slot": slot, "overall": overall, "draft_type": draft_type, "auction_amount": amount},
+                     "details": {"round": rnd, "slot": slot, "overall": overall, "draft_type": draft_type, "auction_amount": amount,
+                                 "original_owner": owners.name(slot_owner.get(str(slot))) if slot_owner.get(str(slot)) is not None else None},
                      "summary": f"{owner} selected {name} ({pos or '?'}) at {label}" + (f" for ${amount:g}" if amount else ""), "source": "sleeper", "refreshed_at": stamp})
     return rows
 

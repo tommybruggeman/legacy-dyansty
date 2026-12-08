@@ -14,6 +14,20 @@ from collections import defaultdict
 from typing import Any, Iterable, Mapping
 
 PLACE_ORDER = "QBRBWRTEK"
+GROUP_ORDER = ["Single week", "Season", "Streaks", "Career", "Moves"]
+
+
+def _group(label: str) -> str:
+    low = label.lower()
+    if "streak" in low or "straight" in low:
+        return "Streaks"
+    if "season" in low:
+        return "Season"
+    if any(w in low for w in ("trade", "faab", "contract")):
+        return "Moves"
+    if any(w in low for w in ("titles", "trips", "playoff record", "career")):
+        return "Career"
+    return "Single week"
 
 
 def _f(v: Any) -> float:
@@ -115,7 +129,7 @@ def _moves(events: Iterable[Mapping[str, Any]], fix) -> tuple[list[dict[str, Any
                 if isinstance(f, dict) and f.get("to"):
                     sides[fix(f["to"])].append(str(f.get("amount")))
             if sides:
-                trades[key] = dict(season=e.get("season"), week=e.get("week") or 0, date=key[:10], sides=[dict(owner=o, gets=g) for o, g in sides.items()])
+                trades[key] = dict(key=key, season=e.get("season"), week=e.get("week") or 0, date=key[:10], sides=[dict(owner=o, gets=g) for o, g in sides.items()])
         elif e.get("kind") == "draft_pick" and det.get("draft_type") != "auction" and det.get("round"):
             drafts[str(e.get("season"))].append(dict(pick=f"{det['round']}.{int(det.get('slot') or 0):02d}", overall=int(det.get("overall") or 0),
                                                      owner=fix(e.get("owner_name")), player=e.get("player_name"), pos=e.get("position") or ""))
@@ -125,8 +139,12 @@ def _moves(events: Iterable[Mapping[str, Any]], fix) -> tuple[list[dict[str, Any
 
 
 def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, Any]], events: Iterable[Mapping[str, Any]],
-          teams: Iterable[Mapping[str, Any]], me: str | None) -> dict[str, Any]:
+          teams: Iterable[Mapping[str, Any]], me: str | None, lineups: Iterable[Mapping[str, Any]] = (),
+          salaries: Mapping[tuple[str, int], float] | None = None, cap_per_team: float = 225.0) -> dict[str, Any]:
     teams = list(teams)
+    events = list(events)
+    matchups = list(matchups)
+    lineups = list(lineups)
     fix = name_fixer(teams)
     rows: dict[tuple[int, int, str], dict[str, Any]] = {}
     for m in matchups:
@@ -213,10 +231,125 @@ def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterab
     ring_list = sorted(rings.values(), key=lambda r: (-r["count"], -r["started"], r["name"] or ""))
 
     trades, drafts = _moves(events, fix)
+    grades = _grades(events, lineups, matchups, salaries, cap_per_team, fix)
+    for t in trades:
+        g = grades.get(t["key"])
+        if g:
+            for side in t["sides"]:
+                side["grade"] = next((x for x in g["sides"] if x["owner"] == side["owner"]), None)
     owners = {fix(t.get("owner_name")): dict(team_name=t.get("team_name"), team_abbr=t.get("team_abbr")) for t in teams if t.get("owner_name")}
+    records = _records(games, tables, names) + _more_records(games, tables, alltime, lineups, events, trades, fix)
+    records = sorted(records, key=lambda r: GROUP_ORDER.index(_group(r["label"])))
+    for r in records:
+        r["group"] = _group(r["label"])
     return dict(league=league, first_season=seasons[0], seasons=list(reversed(seasons)), me=me, owners=owners, champions=champions,
-                alltime=alltime, tables={str(k): v for k, v in tables.items()}, h2h=dict(h2h), records=_records(games, tables, names),
+                alltime=alltime, tables={str(k): v for k, v in tables.items()}, h2h=dict(h2h), records=records,
                 rings=ring_list, trades=trades, drafts=drafts)
+
+
+def _grades(events: list[Mapping[str, Any]], lineups: list[Mapping[str, Any]], matchups: list[Mapping[str, Any]],
+            salaries: Mapping[tuple[str, int], float] | None, cap_per_team: float, fix) -> dict[str, dict[str, Any]]:
+    """Lifetime grade per trade (api/trade_grades.py), keyed like the trade list; {} without lineup history."""
+    if not lineups:
+        return {}
+    from api import trade_grades
+    pay: dict[tuple[str, int], float] = dict(salaries or {})
+    for e in events:  # the salary each player carried the season he moved (trades, pickups, auction drafts)
+        if e.get("player_id") and e.get("contract_salary") is not None and e.get("season"):
+            pay.setdefault((str(e["player_id"]), int(e["season"])), _f(e["contract_salary"]))
+    lg = trade_grades.League(lineups, matchups, pay, cap_per_team=cap_per_team, drops=[e for e in events if e.get("kind") == "drop"], fix=fix)
+    drafts = [e for e in events if e.get("kind") == "draft_pick"]
+    graded = trade_grades.grade_trades(trade_grades.trades_from_events(events, fix), lg, drafts, fix)
+    return {g["key"]: g for g in graded}
+
+
+def _more_records(games, tables, alltime, lineups, events, trades, fix) -> list[dict[str, Any]]:
+    """The rest of the record book: more single-week marks, season bests and worsts, streaks, careers and moves."""
+    out: list[dict[str, Any]] = []
+    played = [m for m in games if m.get("opponent_name") and m.get("opponent_points") is not None]
+    wins = [m for m in played if m.get("won") is True]
+    if wins:
+        lw = min(wins, key=lambda m: m["points"])
+        out.append(dict(label="Lowest score in a win", name=lw["owner_name"], value=f"{lw['points']:.1f}",
+                        detail=f"beat {lw['opponent_name']} ({lw['opponent_points']:.1f}), {_wk(lw)}"))
+    po = [m for m in played if m["is_playoff"]]
+    if po:
+        hp = max(po, key=lambda m: m["points"])
+        out.append(dict(label="Highest playoff score", name=hp["owner_name"], value=f"{hp['points']:.1f}", detail=f"{_wk(hp)} vs {hp['opponent_name']}"))
+    best_player = None
+    for row in lineups:
+        for p in (row.get("details") or {}).get("starters") or []:
+            if best_player is None or _f(p.get("pts")) > best_player[0]:
+                best_player = (_f(p.get("pts")), p, row)
+    if best_player:
+        pts, p, row = best_player
+        name = next((e.get("player_name") for e in events if str(e.get("player_id")) == str(p.get("id")) and e.get("player_name")), None)
+        out.append(dict(label="Best single-player week", name=fix(row.get("owner_name")), value=f"{pts:.1f}",
+                        detail=f"{name or 'player ' + str(p.get('id'))} ({p.get('pos') or '?'}), {row['season']} wk {row['week']}"))
+    # streaks: losing, and straight top-5 weeks
+    names = sorted({m["owner_name"] for m in games})
+    def longest(test):
+        best = None
+        for n in names:
+            cur = 0
+            for m in [g for g in games if g["owner_name"] == n and not g["is_playoff"]]:
+                cur = cur + 1 if test(m) else 0
+                if cur and (best is None or cur > best[0]):
+                    best = (cur, n, m)
+        return best
+    ls = longest(lambda m: m.get("won") is False)
+    if ls:
+        out.append(dict(label="Longest losing streak", name=ls[1], value=f"{ls[0]} straight", detail=f"through {ls[2]['season']} wk {ls[2]['week']}"))
+    t5 = longest(lambda m: bool(m.get("top_scorer_bonus")))
+    if t5:
+        out.append(dict(label="Most straight top-5 weeks", name=t5[1], value=f"{t5[0]} straight", detail=f"through {t5[2]['season']} wk {t5[2]['week']}"))
+    flat = [(s, r) for s, rows in tables.items() for r in rows if r["w"] + r["l"] >= 10]
+    if flat:
+        fp = min(flat, key=lambda x: x[1]["pf"]); br = max(flat, key=lambda x: (x[1]["w"] - x[1]["l"], x[1]["pf"]))
+        wr = min(flat, key=lambda x: (x[1]["w"] - x[1]["l"], x[1]["pf"]))
+        out += [dict(label="Fewest points, season", name=fp[1]["name"], value=f"{fp[1]['pf']:,.0f}", detail=str(fp[0])),
+                dict(label="Best record, season", name=br[1]["name"], value=f"{br[1]['w']}-{br[1]['l']}", detail=str(br[0])),
+                dict(label="Worst record, season", name=wr[1]["name"], value=f"{wr[1]['w']}-{wr[1]['l']}", detail=str(wr[0]))]
+    if alltime:
+        def leaders(key):  # everyone tied for the top, so a shared record names them all
+            top = max(key(o) for o in alltime)
+            return top, [o for o in alltime if key(o) == top]
+        def names_of(group):
+            return " & ".join(o["name"].split(" ")[0] for o in group) if len(group) > 1 else group[0]["name"]
+        top, who = leaders(lambda o: o["titles"])
+        if top:
+            out.append(dict(label="Most titles", name=names_of(who), value=str(top), detail="tied" if len(who) > 1 else f"{who[0]['finals']} finals"))
+        top, who = leaders(lambda o: o["playoffs"])
+        out.append(dict(label="Most playoff trips", name=names_of(who), value=str(top), detail="finished seasons"))
+        top, who = leaders(lambda o: (o["playoff_w"] - o["playoff_l"], o["playoff_w"]))
+        out.append(dict(label="Best playoff record", name=names_of(who), value=f"{who[0]['playoff_w']}-{who[0]['playoff_l']}", detail="all playoff games"))
+        top, who = leaders(lambda o: o["t5"])
+        out.append(dict(label="Most top-5 weeks, career", name=names_of(who), value=str(top), detail="all seasons"))
+    count: dict[str, int] = defaultdict(int)
+    for t in trades:
+        for side in t["sides"]:
+            count[side["owner"]] += 1
+    if count:
+        n = max(count, key=lambda k: count[k])
+        out.append(dict(label="Most trades", name=n, value=str(count[n]), detail="all seasons"))
+        big = max(trades, key=lambda t: sum(len(s["gets"]) for s in t["sides"]))
+        out.append(dict(label="Biggest trade", name=" & ".join(s["owner"] for s in big["sides"]), value=f"{sum(len(s['gets']) for s in big['sides'])} pieces",
+                        detail=f"{big['date']}"))
+        graded = [(s["grade"]["wins"], s["owner"], t) for t in trades for s in t["sides"] if s.get("grade")]
+        if graded:
+            w, who, t = max(graded, key=lambda x: x[0])
+            out.append(dict(label="Best trade (wins added)", name=who, value=f"+{w:.1f}", detail=f"{t['date']}: got " + ", ".join(
+                next(s for s in t["sides"] if s["owner"] == who)["gets"][:3])))
+    bids = [e for e in events if e.get("kind") == "waiver" and e.get("faab_bid")]
+    if bids:
+        b = max(bids, key=lambda e: _f(e["faab_bid"]))
+        out.append(dict(label="Highest FAAB bid", name=fix(b.get("owner_name")), value=f"${_f(b['faab_bid']):g}", detail=f"{b.get('player_name')}, {b.get('season')} wk {b.get('week')}"))
+    auction = [e for e in events if e.get("kind") == "draft_pick" and (e.get("details") or {}).get("auction_amount")]
+    if auction:
+        a = max(auction, key=lambda e: _f((e.get("details") or {}).get("auction_amount")))
+        out.append(dict(label="Biggest contract", name=fix(a.get("owner_name")), value=f"${_f(a['details']['auction_amount']):g}",
+                        detail=f"{a.get('player_name')}, {a.get('season')} auction"))
+    return out
 
 
 def load(client: Any, league_id: str, league_name: str, teams: list[Mapping[str, Any]], me: str | None) -> dict[str, Any]:
@@ -237,5 +370,11 @@ def load(client: Any, league_id: str, league_name: str, teams: list[Mapping[str,
         results = all_rows("league_season_results", "season, owner_name, playoff_place, title_roster")
     except Exception:  # before sql/league-history.sql is run
         results = []
-    events = all_rows("league_history_events", "event_id, kind, season, week, occurred_at, owner_name, player_name, position, details", kind=["trade", "draft_pick"])
-    return build(league=league_name, matchups=matchups, results=results, events=events, teams=teams, me=me)
+    events = all_rows("league_history_events", "event_id, kind, season, week, occurred_at, owner_name, player_id, player_name, position, faab_bid, contract_salary, details",
+                      kind=["trade", "draft_pick", "waiver", "drop"])
+    lineups = all_rows("league_history_events", "season, week, owner_name, details", kind="lineup")
+    try:
+        cap = float(((client.table("league_rules").select("salary_cap").eq("league_id", league_id).limit(1).execute().data or [{}])[0].get("salary_cap")) or 225)
+    except Exception:
+        cap = 225.0
+    return build(league=league_name, matchups=matchups, results=results, events=events, teams=teams, me=me, lineups=lineups, cap_per_team=cap)

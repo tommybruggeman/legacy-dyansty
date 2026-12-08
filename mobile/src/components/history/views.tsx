@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Pressable } from '../Pressable';
 import { Card, Note, Pos, Segmented, Tile, Tiles, firstName, ordinal } from '../ui';
-import type { HistoryOwner, HistoryPair, HistoryTableRow, LeagueHistory } from '../../lib/api';
+import type { HistoryOwner, HistoryPair, HistoryTableRow, HistoryTrade, LeagueHistory } from '../../lib/api';
 import { colors } from '../../lib/theme';
 
 const fmt = (n: number, d = 1) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -322,14 +322,17 @@ function Grid({ h, names }: { h: LeagueHistory; names: string[] }) {
 export function RecordsView({ h }: { h: LeagueHistory }) {
   return (
     <>
-      {h.records.map((r) => (
-        <View key={r.label} style={styles.record}>
+      {h.records.map((r, i) => (
+        <View key={r.label}>
+        {r.group && r.group !== h.records[i - 1]?.group ? <Text style={styles.recordGroup}>{r.group.toUpperCase()}</Text> : null}
+        <View style={styles.record}>
           <View style={styles.flex}>
             <Text style={styles.recordLabel}>{r.label.toUpperCase()}</Text>
             <Text style={styles.recordName}>{r.name}</Text>
             <Text style={styles.recordDetail}>{r.detail}</Text>
           </View>
           <Text style={styles.recordValue}>{r.value}</Text>
+        </View>
         </View>
       ))}
     </>
@@ -350,21 +353,10 @@ export function MovesView({ h }: { h: LeagueHistory }) {
       <YearChips years={years} value={y} onChange={setYear} />
       {kind === 'Trades' ? (
         trades.length ? (
-          trades.map((t) => (
-            <View key={t.date + t.sides.map((s) => s.owner).join()} style={styles.trade}>
-              <Text style={styles.tradeWhen}>{t.week ? `Week ${t.week}` : 'Offseason'} · {t.date}</Text>
-              <View style={styles.tradeSides}>
-                {t.sides.map((s, i) => (
-                  <View key={s.owner} style={[styles.side, i > 0 && styles.sideLine]}>
-                    <Text style={styles.sideOwner}>{firstName(s.owner)} gets</Text>
-                    {s.gets.map((g) => (
-                      <Text key={g} style={styles.sideItem}>{g}</Text>
-                    ))}
-                  </View>
-                ))}
-              </View>
-            </View>
-          ))
+          <>
+            {trades.map((t) => <TradeCard key={t.key ?? t.date + t.sides.map((s) => s.owner).join()} t={t} />)}
+            <Note>Grades are wins added: points each piece scored as a starter above a replacement starter, picks followed to the player drafted, and salary and cap sent counted at the league's going rate. They update every week. Tap a trade for details.</Note>
+          </>
         ) : (
           <Note>No trades in {y}.</Note>
         )
@@ -386,6 +378,53 @@ export function MovesView({ h }: { h: LeagueHistory }) {
       )}
     </>
   );
+}
+
+// One trade: what each side got, its lifetime grade (wins added, re-graded every week) and, on tap, where it came from.
+function TradeCard({ t }: { t: HistoryTrade }) {
+  const [open, setOpen] = useState(false);
+  const graded = t.sides.some((s) => s.grade);
+  const fair = t.sides.every((s) => s.grade?.fair_share != null) ? t.sides.map((s) => `${firstName(s.owner)} ${Math.round((s.grade!.fair_share ?? 0) * 100)}%`).join(' · ') : null;
+  return (
+    <Pressable onPress={() => graded && setOpen(!open)} style={styles.trade}>
+      <Text style={styles.tradeWhen}>{t.week ? `Week ${t.week}` : 'Offseason'} · {t.date}</Text>
+      <View style={styles.tradeSides}>
+        {t.sides.map((s, i) => (
+          <View key={s.owner} style={[styles.side, i > 0 && styles.sideLine]}>
+            <View style={styles.sideHead}>
+              <Text style={[styles.sideOwner, styles.flex]} numberOfLines={1}>{firstName(s.owner)} gets</Text>
+              {s.grade ? (
+                <Text style={[styles.gradeBadge, { backgroundColor: gradeColor(s.grade.grade) }]}>{s.grade.grade}</Text>
+              ) : null}
+            </View>
+            {s.gets.map((g) => (
+              <Text key={g} style={styles.sideItem}>{g}</Text>
+            ))}
+            {s.grade ? (
+              <Text style={styles.gradeLine}>{s.grade.wins >= 0 ? '+' : ''}{s.grade.wins.toFixed(1)} wins{s.grade.settling ? ' · still settling' : ''}</Text>
+            ) : null}
+            {open && s.grade ? (
+              <View style={styles.pieces}>
+                {s.grade.pieces.map((p) => (
+                  <Text key={p.name} style={styles.piece}>
+                    {p.name}: {p.par >= 0 ? '+' : ''}{Math.round(p.par)} pts{p.cap ? ` · cap −${Math.round(p.cap)}` : ''}{p.still ? ' · still here' : ''}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ))}
+      </View>
+      {fair ? <Text style={styles.fair}>Fair at the time: {fair}{graded && !open ? '  ·  Tap for details' : ''}</Text> : null}
+    </Pressable>
+  );
+}
+
+function gradeColor(g: string) {
+  if (g.startsWith('A')) return 'rgba(76,195,138,0.85)';
+  if (g.startsWith('B')) return 'rgba(76,195,138,0.45)';
+  if (g.startsWith('C')) return 'rgba(200,155,74,0.6)';
+  return 'rgba(169,74,74,0.85)';
 }
 
 const styles = StyleSheet.create({
@@ -461,6 +500,7 @@ const styles = StyleSheet.create({
   gridTop: { color: colors.muted, fontWeight: '800', fontSize: 10 },
   gridCell: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 10, paddingVertical: 7, margin: 1, borderRadius: 4, overflow: 'hidden' },
   record: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.row, borderWidth: 1, borderColor: colors.line, borderRadius: 16, padding: 14, marginBottom: 10, gap: 10 },
+  recordGroup: { color: colors.muted, fontSize: 12, fontWeight: '800', letterSpacing: 1.4, marginTop: 6, marginBottom: 8 },
   recordLabel: { color: colors.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
   recordName: { color: colors.text, fontSize: 16, fontWeight: '800', marginTop: 3 },
   recordDetail: { color: colors.muted, fontSize: 12, marginTop: 2 },
@@ -470,7 +510,13 @@ const styles = StyleSheet.create({
   tradeSides: { flexDirection: 'row' },
   side: { flex: 1, paddingHorizontal: 6 },
   sideLine: { borderLeftWidth: 1, borderLeftColor: colors.line },
-  sideOwner: { color: colors.gold, fontSize: 13, fontWeight: '800', marginBottom: 4 },
+  sideOwner: { color: colors.gold, fontSize: 13, fontWeight: '800' },
+  sideHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
+  gradeBadge: { color: colors.bg, fontSize: 12, fontWeight: '900', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: 'hidden' },
+  gradeLine: { color: colors.muted, fontSize: 11, marginTop: 6, fontWeight: '700' },
+  pieces: { marginTop: 6, gap: 3 },
+  piece: { color: colors.muted, fontSize: 11 },
+  fair: { color: colors.muted, fontSize: 11, marginTop: 10, textAlign: 'center' },
   sideItem: { color: colors.text, fontSize: 12, marginTop: 2 },
   pick: { width: 44, color: colors.gold, fontSize: 14, fontWeight: '800' },
 });

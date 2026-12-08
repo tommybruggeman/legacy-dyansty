@@ -135,11 +135,18 @@ with tabs[3]:
                        "Playoffs": "yes" if g["playoff"] else ""} for g in reversed(pair["games"])], hide_index=True, use_container_width=True)
 
 with tabs[4]:
+    last_group = None
     for r in h["records"]:
+        if r.get("group") != last_group:
+            last_group = r.get("group")
+            st.markdown(f"#### {e(last_group or '')}")
         st.markdown(f"<div class='ld-rec'><div><div class='ld-lab'>{e(r['label'].upper())}</div><div style='font-weight:800;font-size:16px'>{e(r['name'])}</div>"
                     f"<div class='ld-sub'>{e(r['detail'])}</div></div><b>{e(r['value'])}</b></div>", unsafe_allow_html=True)
 
 with tabs[5]:
+    st.caption("Trade grades = wins added: started points above a replacement starter for the team that got each piece, picks "
+               "followed to the player drafted, salary and cap sent counted at the league's going rate, re-graded every week. "
+               "Fair at the time = what each side's pieces had produced in the 8 weeks before the trade.")
     kind = st.radio("Show", ["Trades", "Drafts"], horizontal=True, label_visibility="collapsed")
     years = h["seasons"] if kind == "Trades" else [y for y in h["seasons"] if h["drafts"].get(str(y))]
     if years:
@@ -152,7 +159,16 @@ with tabs[5]:
                 cols = st.columns(len(t["sides"]))
                 st.caption(f"{'Week ' + str(t['week']) if t['week'] else 'Offseason'} · {t['date']}")
                 for col, side in zip(cols, t["sides"]):
-                    col.markdown(f"**{e(side['owner'])} gets**  \n" + "  \n".join(e(g) for g in side["gets"]))
+                    g = side.get("grade")
+                    head = f"**{e(side['owner'])} gets**" + (f" · **{g['grade']}** ({g['wins']:+.1f} wins{', still settling' if g.get('settling') else ''})" if g else "")
+                    col.markdown(head + "  \n" + "  \n".join(e(x) for x in side["gets"]))
+                    if g and g.get("pieces"):
+                        with col.expander("How it graded"):
+                            for p in g["pieces"]:
+                                st.write(f"{p['name']}: {p['par']:+.0f} pts" + (f", cap -{p['cap']:.0f}" if p["cap"] else "") + (", still here" if p["still"] else ""))
+                fair = [s_.get("grade", {}) or {} for s_ in t["sides"]]
+                if all(f.get("fair_share") is not None for f in fair):
+                    st.caption("Fair at the time: " + " · ".join(f"{s_['owner'].split(' ')[0]} {round(f['fair_share'] * 100)}%" for s_, f in zip(t["sides"], fair)))
                 st.divider()
         else:
             st.dataframe([{"Pick": p["pick"], "Player": p["player"], "Pos": p["pos"], "Owner": p["owner"]} for p in h["drafts"][str(y)]],

@@ -1100,8 +1100,12 @@ export type HistoryChampion = {
 export type HistoryTableRow = { rank: number; name: string; sp: number; w: number; l: number; t5: number; pf: number; pa: number; playoff: number | null };
 export type HistoryGame = { season: number; week: number; pts: number; opp: number; won: boolean | null; playoff: boolean };
 export type HistoryPair = { w: number; l: number; pf: number; pa: number; games: HistoryGame[] };
-export type HistoryRecord = { label: string; name: string; value: string; detail: string };
-export type HistoryTrade = { season: number; week: number; date: string; sides: { owner: string; gets: string[] }[] };
+export type HistoryRecord = { label: string; name: string; value: string; detail: string; group?: string };
+export type HistoryTradeGrade = {
+  owner: string; wins: number; grade: string; par: number; cap: number; proj: number; fair_share: number | null; settling: boolean;
+  pieces: { name: string; par: number; cap: number; weeks: number; still: boolean }[];
+};
+export type HistoryTrade = { key?: string; season: number; week: number; date: string; sides: { owner: string; gets: string[]; grade?: HistoryTradeGrade | null }[] };
 export type HistoryRing = { name: string; position: string; count: number; started: number; wins: { season: number; owner: string; started: boolean }[] };
 export type HistoryPick = { pick: string; overall: number; owner: string; player: string; pos: string };
 export type LeagueHistory = {
