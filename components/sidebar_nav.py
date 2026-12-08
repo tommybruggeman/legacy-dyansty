@@ -200,6 +200,11 @@ def _render_page_links():
     )
 
     st.page_link(
+        "pages/07_History.py",
+        label="History",
+    )
+
+    st.page_link(
         "pages/90_Settings.py",
         label="Settings",
     )

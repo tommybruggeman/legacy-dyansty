@@ -46,7 +46,14 @@ export default function Settings() {
       <FrontOfficeCard gm={data.gm} onSaved={refresh} />
       {!data.is_co_owner ? <CoOwnerCard data={data} onChange={refresh} /> : null}
       <Card title="League">
-        <Row first onPress={() => router.push('/league-rules')}>
+        <Row first onPress={() => router.push('/history')}>
+          <View style={ui.flex}>
+            <Text style={ui.value}>History</Text>
+            <Text style={ui.sub}>Champions, all-time standings, rivals and records</Text>
+          </View>
+          <Text style={ui.link}>›</Text>
+        </Row>
+        <Row onPress={() => router.push('/league-rules')}>
           <Text style={[ui.value, ui.flex]}>League rules</Text>
           <Text style={ui.link}>›</Text>
         </Row>

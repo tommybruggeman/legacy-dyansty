@@ -20,6 +20,7 @@ from api import box_score as box_score_mod
 from api import account, demo, usage_log
 from league_ai import screenshots
 from api import gm_moves
+from api import league_history
 from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, game_week, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
 from season_engine import SeasonResolver
 from services import matchups_view
@@ -1889,6 +1890,25 @@ def add_target(player_id: str, owner: tuple[Client, Any] = Depends(owner_client)
 @app.delete("/market/targets/{player_id}")
 def remove_target(player_id: str, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
     return _change_target(owner, player_id, False)
+
+
+@app.get("/league/history")
+def league_history_view(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
+    """Settings > History: champions, rings, all-time standings, seasons, rivals, records, trades and drafts since the
+    league began (api/league_history.py, our own tables only). Shared by the league for 10 minutes."""
+    client, user = owner
+    team = resolve_team(client, user)
+    lid = team["league_id"]
+
+    def build() -> dict[str, Any]:
+        rows = _league_team_rows(client, lid)
+        name = ((client.table("leagues").select("name").eq("id", lid).limit(1).execute().data or [{}])[0].get("name")) or "League"
+        teams_in = [{"owner_name": t["owner_name"], "team_name": t.get("team_name"), "team_abbr": t.get("team_abbr"),
+                     "sleeper_roster_id": t.get("roster_id")} for t in rows]
+        return league_history.load(client, lid, name, teams_in, None)
+
+    data = cache.cached(("league_history", lid), 600, build)
+    return {**data, "me": team.get("owner_name")}
 
 
 @app.get("/league/activity")
