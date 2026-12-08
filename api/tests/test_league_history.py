@@ -59,3 +59,15 @@ def test_trade_summary_names_the_deciding_piece():
     t["sides"][0]["grade"]["wins"] = t["sides"][1]["grade"]["wins"] = 0.0
     assert trade_summary(t).startswith("Pretty even.")
     assert trade_summary({"sides": [{"owner": "A", "gets": []}]}) is None
+
+
+def test_faab_record_names_everyone_tied_and_skips_the_auction():
+    from api.league_history import _more_records
+    ev = lambda owner, player, bid, season, week, when: {"kind": "waiver", "owner_name": owner, "player_name": player, "faab_bid": bid,
+                                                          "season": season, "week": week, "occurred_at": when}
+    events = [ev("Nick S", "Drake Maye", 20, 2026, 1, "2026-09-09T07:00:00Z"),  # before the opener: FA auction
+              ev("Mekel S", "Isaiah Likely", 4, 2024, 1, "2024-09-11T07:00:00Z"),
+              ev("Connor C", "Tre Tucker", 4, 2025, 3, "2025-09-25T07:00:00Z")]
+    rec = next(r for r in _more_records([], {}, [], [], events, [], lambda x: x) if r["label"] == "Highest FAAB bid")
+    assert rec["name"] == "Mekel & Connor" and rec["value"] == "$4"
+    assert "Drake Maye" not in rec["detail"]

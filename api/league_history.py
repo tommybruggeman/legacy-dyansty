@@ -444,8 +444,16 @@ def _more_records(games, tables, alltime, lineups, events, trades, fix) -> list[
                 next(s for s in t["sides"] if s["owner"] == who)["gets"][:3])))
     bids = [e for e in events if e.get("kind") == "waiver" and e.get("faab_bid") and not _preseason(e)]
     if bids:
-        b = max(bids, key=lambda e: _f(e["faab_bid"]))
-        out.append(dict(label="Highest FAAB bid", name=fix(b.get("owner_name")), value=f"${_f(b['faab_bid']):g}", detail=f"{b.get('player_name')}, {b.get('season')} wk {b.get('week')}"))
+        top = max(_f(e["faab_bid"]) for e in bids)
+        tied = sorted((e for e in bids if _f(e["faab_bid"]) == top), key=lambda e: (e.get("season") or 0, e.get("week") or 0, str(e.get("occurred_at") or "")))
+        if len(tied) == 1:
+            b = tied[0]
+            out.append(dict(label="Highest FAAB bid", name=fix(b.get("owner_name")), value=f"${top:g}", detail=f"{b.get('player_name')}, {b.get('season')} wk {b.get('week')}"))
+        else:  # a shared record names everyone who matched it, oldest first
+            owners = list(dict.fromkeys(_first(fix(e.get("owner_name"))) for e in tied))
+            who = owners[0] if len(owners) == 1 else ", ".join(owners[:-1]) + " & " + owners[-1]
+            detail = " · ".join(f"{e.get('player_name')} ({_first(fix(e.get('owner_name')))}, {e.get('season')} wk {e.get('week')})" for e in tied)
+            out.append(dict(label="Highest FAAB bid", name=who, value=f"${top:g}", detail=detail))
     auction = [e for e in events if e.get("kind") == "draft_pick" and (e.get("details") or {}).get("auction_amount")]
     if auction:
         a = max(auction, key=lambda e: _f((e.get("details") or {}).get("auction_amount")))
