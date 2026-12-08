@@ -79,7 +79,6 @@ st.title("History")
 if not h["seasons"]:
     st.info("History fills in once the first week is final.")
     st.stop()
-st.caption(f"{h['league']} · since {h['first_season']}")
 
 tabs = st.tabs(["Champions", "All-time", "Seasons", "Rivals", "Records", "Moves"])
 

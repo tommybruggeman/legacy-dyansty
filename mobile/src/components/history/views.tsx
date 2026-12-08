@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Pressable } from '../Pressable';
-import { Card, Note, Pos, Segmented, Tile, Tiles, firstName, ordinal } from '../ui';
+import { Card, Note, Pos, Segmented, firstName, ordinal } from '../ui';
 import type { HistoryOwner, HistoryPair, HistoryTableRow, HistoryTrade, LeagueHistory } from '../../lib/api';
 import { colors } from '../../lib/theme';
 
@@ -187,18 +187,11 @@ function Career({ o }: { o: HistoryOwner }) {
 export function SeasonsView({ h }: { h: LeagueHistory }) {
   const [year, setYear] = useState(h.seasons[0]);
   const rows: HistoryTableRow[] = h.tables[String(year)] ?? [];
-  const champ = h.champions.find((c) => c.season === year);
-  const topPf = [...rows].sort((a, b) => b.pf - a.pf)[0];
   const pfs = rows.map((r) => r.pf);
   const pas = rows.map((r) => r.pa);
   return (
     <>
       <YearChips years={h.seasons} value={year} onChange={setYear} />
-      <Tiles>
-        <Tile label="CHAMPION" value={champ?.champion ? firstName(champ.champion) : 'TBD'} sub={champ?.champion ? `${champ.seed} seed` : 'Playoffs on'} />
-        <Tile label="MOST POINTS" value={topPf ? firstName(topPf.name) : '-'} sub={topPf ? fmt(topPf.pf, 0) : ''} />
-        <Tile label="1ST IN SP" value={rows[0] ? firstName(rows[0].name) : '-'} sub={rows[0] ? `${rows[0].sp} SP` : ''} />
-      </Tiles>
       <View style={styles.table}>
         <View style={[styles.tr, styles.th]}>
           <Text style={[styles.rank, styles.thText]}>#</Text>

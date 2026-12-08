@@ -24,7 +24,7 @@ export default function History() {
   return (
     <Screen>
       <Back label="Settings" />
-      <Title eyebrow={`${data.league.toUpperCase()} · SINCE ${data.first_season}`}>History</Title>
+      <Title>History</Title>
       <TabChips value={tab} onChange={setTab} />
       <SwipeTabs
         options={TABS}
