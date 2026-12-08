@@ -32,6 +32,23 @@ jobs:
               print(a.get("version"), a.get("processingState"), a.get("uploadedDate"), "expired" if a.get("expired") else "", "encryption:", a.get("usesNonExemptEncryption"))
       - env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        shell: python
         run: |
-          cd "$RUNNER_TEMP" && echo '{"name":"x"}' > package.json
-          npx -y eas-cli@latest submission:list --platform ios --limit 3 --non-interactive 2>&1 | grep -viE "token|key" | tail -30 || true
+          import os, json, requests
+          q = """query($id: ID!) { submissions { byId(submissionId: $id) { status createdAt updatedAt error { errorCode message } logsUrl } } }"""
+          r = requests.post("https://api.expo.dev/graphql", json={"query": q, "variables": {"id": "614f4af5-2ad7-4897-9a55-638d6efd11ae"}},
+                            headers={"Authorization": "Bearer " + os.environ["EXPO_TOKEN"]}, timeout=30)
+          d = r.json()
+          sub = ((d.get("data") or {}).get("submissions") or {}).get("byId") or {}
+          print("http", r.status_code, "status", sub.get("status"), sub.get("createdAt"), sub.get("updatedAt"))
+          print("error", json.dumps(sub.get("error")))
+          print("graphql errors", json.dumps([e.get("message") for e in d.get("errors") or []]))
+          if sub.get("logsUrl"):
+              try:
+                  for line in requests.get(sub["logsUrl"], timeout=30).text.splitlines()[-40:]:
+                      try:
+                          print(json.loads(line).get("msg", "")[:300])
+                      except Exception:
+                          print(line[:300])
+              except Exception as e:
+                  print("logs fetch failed", type(e).__name__)
