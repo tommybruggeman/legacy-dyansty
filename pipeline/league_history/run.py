@@ -11,7 +11,7 @@ import sys
 import traceback
 from typing import Any
 
-from pipeline.league_history.build import OwnerMap, build_draft_events, build_lineup_events, build_matchups, build_transaction_events
+from pipeline.league_history.build import OwnerMap, build_draft_events, build_season_results, build_lineup_events, build_matchups, build_transaction_events
 from pipeline.nfl_data.common import fetch_json, log_run, now_iso, service_client, upsert_rows
 
 SLEEPER = "https://api.sleeper.app/v1"
@@ -82,6 +82,43 @@ def contract_map(client: Any, league_ids: list[str], season: int | None = None) 
     return out
 
 
+def finished_weeks(client: Any, season: int) -> set[int] | None:
+    """Weeks of this season whose every NFL game has a final score in our schedule (nfl_games), so a week still being
+    played never lands in league_matchups as a result. None when the season isn't in our schedule (older seasons:
+    every week is long over)."""
+    try:
+        games = (client.table("nfl_games").select("week,home_score,away_score").eq("season", int(season))
+                 .limit(400).execute().data or [])
+    except Exception:
+        return None
+    if not games:
+        return None
+    weeks: dict[int, bool] = {}
+    for g in games:
+        if g.get("week") is None:
+            continue
+        w = int(g["week"])
+        weeks[w] = weeks.get(w, True) and g.get("home_score") is not None and g.get("away_score") is not None
+    final = {w for w, ok in weeks.items() if ok}
+    # fantasy weeks past the NFL's last week (none in practice) count as done once the last one is
+    return final | ({w for w in range(max(weeks) + 1, MAX_WEEKS + 1)} if weeks and all(weeks.values()) else set())
+
+
+def app_switch(client: Any, league_id: str) -> dict[str, Any]:
+    """{own_from_week, since, since_ms} once the league runs in the app, else {}."""
+    from datetime import datetime
+    try:
+        row = (client.table("league_app_transactions").select("enabled,own_from_week,went_live_at").eq("league_id", league_id)
+               .limit(1).execute().data or [{}])[0]
+    except Exception:  # before the go-live SQL (20261228)
+        return {}
+    if not (row.get("enabled") and row.get("went_live_at") and row.get("own_from_week")):
+        return {}
+    since = str(row["went_live_at"])
+    return {"own_from_week": int(row["own_from_week"]), "since": since,
+            "since_ms": int(datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp() * 1000)}
+
+
 def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str, Any]]) -> int:
     league_id = str(league["id"])
     sleeper_id = str(league.get("sleeper_league_id") or "")
@@ -100,26 +137,66 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
         contracts = contract_map(client, [app_league.get(str(sid), ""), league_id], season)
         if str(sid) == sleeper_id:  # today's contracts only label this season's moves, never an older season's
             contracts = {**fallback, **contracts}
+        # Once the league runs in the app (week 15 on), its weeks and moves are the app's: matchups and lineups from
+        # api.own_league (our lineups, our points, our bracket), moves from the app's records, and anything done in
+        # Sleeper after the switch is ignored.
+        app = app_switch(client, league_id) if str(sid) == sleeper_id else {}
+        get_matchups = (lambda w: _get(f"{SLEEPER}/league/{sid}/matchups/{w}"))
+        if app:
+            from api import own_league, sleeper as api_sleeper
+            own_league.sync(client, league_id, sid, season)
+            get_matchups = (lambda w, base=get_matchups: api_sleeper.get(f"league/{sid}/matchups/{w}", ttl=60) if w >= app["own_from_week"] else base(w))
         users = _get(f"{SLEEPER}/league/{sid}/users") or []
         rosters = _get(f"{SLEEPER}/league/{sid}/rosters") or []
         owners = OwnerMap(users, rosters, teams)
         playoff_start = (sl.get("settings") or {}).get("playoff_week_start")
         events: list[dict[str, Any]] = []
         matchups: list[dict[str, Any]] = []
+        done = finished_weeks(client, season)
+        week_rows: dict[int, list[dict[str, Any]]] = {}
         for week in range(1, MAX_WEEKS + 1):
             txs = _get(f"{SLEEPER}/league/{sid}/transactions/{week}") or []
+            if app:
+                txs = [t for t in txs if int(t.get("created") or 0) < app["since_ms"]]
             events.extend(build_transaction_events(league_id, season, txs, owners, players, contracts))
-            ms = _get(f"{SLEEPER}/league/{sid}/matchups/{week}") or []
+            ms = get_matchups(week) or []
+            week_rows[week] = ms
             events.extend(build_lineup_events(league_id, season, week, ms, owners, players, sl.get("roster_positions") or []))
+            if done is not None and week not in done:
+                continue  # a week still being played: its partial scores would read as a final result
             matchups.extend(build_matchups(league_id, season, week, ms, owners, top_n=int(ai.get("top_scorer_bonus_count", 5) or 5),
                                            win_points=int(ai.get("win_points", 2) or 2), bonus_points=int(ai.get("top_scorer_bonus_points", 1) or 1), playoff_start_week=playoff_start))
+        if app:
+            from api import activity
+            events.extend(activity.load_app_rows(client, league_id, season, app["since"], teams))
         for draft in _get(f"{SLEEPER}/league/{sid}/drafts") or []:
             picks = _get(f"{SLEEPER}/draft/{draft['draft_id']}/picks") or []
             events.extend(build_draft_events(league_id, season, draft, picks, owners, players))
         written += upsert_rows(client, "league_history_events", events, on_conflict="league_id,event_id")
         written += upsert_rows(client, "league_matchups", matchups, on_conflict="league_id,season,week,owner_name")
+        written += sync_results(client, league_id, season, sid, app, week_rows, owners, players)
         print(f"[league_history] {league.get('name')} {season}: {len(events)} events, {len(matchups)} matchup rows", flush=True)
     return written
+
+
+def sync_results(client: Any, league_id: str, season: int, sid: str, app: dict[str, Any], week_rows: dict[int, list[dict[str, Any]]],
+                 owners: OwnerMap, players: dict[str, dict[str, Any]]) -> int:
+    """Each finished season's final places and title roster (league_season_results), for History. While the league runs
+    in the app the bracket is ours (api.own_league puts it in place of Sleeper's)."""
+    if app:
+        from api import sleeper as api_sleeper
+        bracket = api_sleeper.get(f"league/{sid}/winners_bracket", ttl=60) or []
+    else:
+        bracket = _get(f"{SLEEPER}/league/{sid}/winners_bracket") or []
+    title_week = max((w for w, ms in week_rows.items() if any((r.get('points') or r.get('custom_points') or 0) for r in ms)), default=0)
+    rows = build_season_results(league_id, season, bracket, week_rows.get(title_week) or [], owners, players)
+    if not rows:
+        return 0
+    try:
+        return upsert_rows(client, "league_season_results", rows, on_conflict="league_id,season,owner_name")
+    except Exception as exc:  # before the History SQL is run
+        print(f"[league_history] season results not saved ({type(exc).__name__})", flush=True)
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:

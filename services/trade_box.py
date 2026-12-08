@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 import streamlit as st
 
-from api import teams, trade_feed, trade_offers
+from api import league, teams, trade_feed, trade_offers, trade_take
 
 
 def _team_rows(sb: Any, league_id: str) -> list[dict[str, Any]]:
@@ -29,9 +29,25 @@ def _sides(_sb: Any, league_id: str, season: int, me: str, them: str) -> dict[st
     price = trade_offers.pick_pricer(trade_feed.pick_values(_sb))
     owner_of = {str(t["id"]): str(t.get("owner_name") or "") for t in rows}
     info = teams.player_info(_sb, ids)
-    out = {side: trade_offers.side(state, tid, info, {}, pricer.values, price, owner_of, pricer) for side, tid in (("me", me), ("them", them))}
+    ppg = _ppg(_sb, league_id)
+    out = {side: trade_offers.side(state, tid, info, ppg, pricer.values, price, owner_of, pricer) for side, tid in (("me", me), ("them", them))}
     out["cap_dollar"] = pricer.cap_dollar
     return out
+
+
+def _ppg(sb: Any, league_id: str) -> dict[str, float]:
+    """Points per game in league scoring (same source as the app's trade page); empty if it can't be read."""
+    try:
+        sid = (sb.table("leagues").select("sleeper_league_id").eq("id", league_id).limit(1).execute().data or [{}])[0].get("sleeper_league_id")
+        return teams.player_ppg(str(sid), league.last_scored_week(str(sid))) if sid else {}
+    except Exception:
+        return {}
+
+
+def _slots(sb: Any, league_id: str) -> list[str]:
+    from league_ai import trade_fit
+
+    return trade_fit.slots_for(sb, league_id)
 
 
 def _label(p: Mapping[str, Any], season: int) -> str:
@@ -47,8 +63,7 @@ def render_trade_box(sb: Any, *, league_id: str, season: int, my_team_id: str, s
         st.markdown(
             f"<div style='text-align:center;padding:26px 8px'><div style='font-size:40px'>🔒</div>"
             f"<div style='font-size:24px;font-weight:900;margin:8px 0'>Trades are closed</div>"
-            f"<div style='opacity:.75'>The trade deadline was Week {window['deadline_week']}. "
-            f"Trading reopens the day after the championship (after Week {window['reopens_after_week']}).</div></div>",
+            f"<div style='opacity:.75'>{window.get('message') or 'The trade deadline has passed.'}</div></div>",
             unsafe_allow_html=True)
         return
     rows = _team_rows(sb, league_id)
@@ -103,6 +118,18 @@ def render_trade_box(sb: Any, *, league_id: str, season: int, my_team_id: str, s
     read = trade_offers.read_text(g)  # "Even" or nothing: the read never names a winner
     if read:
         st.caption("GM READ · " + read)
+    # The GM's take, same as the app (api/trade_take.py): how this trade changes your team. On a button here, since
+    # the page reruns on every change.
+    if gets or gives:
+        key = trade_take.key_of(league_id, str(my_team_id), gives, gets, (give_cap, get_cap))
+        if st.button("How this helps your team", key="trade_take", use_container_width=True) or st.session_state.get("trade_take_key") == key:
+            try:
+                f = trade_take.facts(me=sides["me"], gives=gives, gets=gets, slots=_slots(sb, league_id), season=int(season), partner=them_first,
+                                     cap_left=None, their_cap_left=None)
+                st.session_state["trade_take_key"] = key
+                st.info(trade_take.take(f, key=key, client=sb, league_id=league_id)["text"] or "The GM couldn't read this one.")
+            except Exception:
+                st.caption("The GM couldn't read this one just now.")
     if not enabled:
         st.caption("Trades in the app turn on after the league leaves Sleeper. Until then, make the trade in Sleeper.")
     if st.button("Send offer", type="primary", use_container_width=True, disabled=not (enabled and (gets or get_cap) and (gives or give_cap) and (gets or gives))):

@@ -171,3 +171,11 @@ def test_next_games_opponent_rank_and_bye():
     assert find("CHI", "WR") == {"week": 10, "bye": True}
     assert find("FA", "WR") is None
     assert market.next_games({}, {}, 10, lambda g: None)("ARI", "QB") is None
+
+
+def test_all_players_in_the_app_ignores_sleeper_rosters():
+    """After go-live only our contracts say who is rostered: a player still on a Sleeper roster is a free agent."""
+    result = market.all_players(POOL, STATE, PPG, TEAMS, ROSTERS, "t2", own_rosters=True)
+    rows = {p["player_id"]: p for p in result["players"]}
+    assert rows["7"]["team_id"] is None  # Sleeper taxi only, no contract here
+    assert rows["3"]["is_mine"] and rows["3"]["salary"] == 45.0

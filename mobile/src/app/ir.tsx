@@ -32,8 +32,8 @@ export default function InjuredReserve() {
 
   const { ir, taxi, starters, bench } = data.roster;
   const current = ir[0];
-  const injuredFirst = (p: Player) => (p.injury ? 0 : 1);
-  const candidates = [...starters, ...bench].sort((a, b) => injuredFirst(a) - injuredFirst(b) || a.name.localeCompare(b.name));
+  // Only a player with an injury tag can go on IR (Tommy, 2026-12-03; the server checks it too).
+  const candidates = [...starters, ...bench].filter((p) => !!p.injury).sort((a, b) => a.name.localeCompare(b.name));
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -88,7 +88,8 @@ export default function InjuredReserve() {
       </Card>
 
       {!current ? (
-        <Card title="Move to IR" right="injured first">
+        <Card title="Move to IR" right="injured players only">
+          {!candidates.length ? <Text style={ui.sub}>None of your players has an injury tag right now.</Text> : null}
           {candidates.map((p, i) => (
             <Row key={p.player_id} first={i === 0} onPress={busy ? undefined : () => place(p)}>
               <Pos label={p.pos} />

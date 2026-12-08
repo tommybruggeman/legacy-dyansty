@@ -57,6 +57,11 @@ def label(slot: str) -> str:
     return LABELS.get(slot, slot)
 
 
+# nfl_games comes from nflverse, which calls the Rams "LA"; players carry Sleeper's "LAR". Without this the Rams
+# never locked at kickoff (Tommy, 2026-12-04: Kyren Williams could still be benched after his Thursday game).
+NFLVERSE_TEAMS = {"LA": "LAR"}
+
+
 def kickoffs(games: Iterable[Mapping[str, Any]]) -> dict[str, datetime]:
     """NFL team -> that week's kickoff (UTC), from nfl_games rows (gameday + gametime are Eastern)."""
     out: dict[str, datetime] = {}
@@ -67,7 +72,7 @@ def kickoffs(games: Iterable[Mapping[str, Any]]) -> dict[str, datetime]:
             continue
         for team in (g.get("home_team"), g.get("away_team")):
             if team:
-                out[str(team)] = at
+                out[NFLVERSE_TEAMS.get(str(team), str(team))] = at
     return out
 
 

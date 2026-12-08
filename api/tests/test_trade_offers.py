@@ -135,3 +135,33 @@ def test_gm_read_prices_contracts_cap_and_our_pick_values():
     assert p27 > p29 > 0 and p27 > r2 > 0
     priced = to.side(STATE, ME, INFO, {}, {"100": 7000.0}, to.pick_pricer({}), OWNERS, to.ReadPricer(STATE["roster"], {"100": 7000.0}, 2026, teams=2))
     assert priced["picks"][0]["value"] > 0
+
+
+def test_trades_stay_closed_until_the_monday_after_the_super_bowl():
+    from datetime import date
+    from api import trade_offers
+    reopens = trade_offers.super_bowl_monday(2026)
+    assert reopens == date(2027, 2, 15)  # Super Bowl LXI, Sunday Feb 14 2027
+    assert trade_offers.super_bowl_monday(2026, date(2027, 2, 7)) == date(2027, 2, 8)
+    closed = trade_offers.window("week 11", 18, 17, today=date(2027, 1, 20), reopens=reopens)
+    assert not closed["open"] and "Monday, Feb 15" in closed["message"]
+    assert trade_offers.window("week 11", 18, 17, today=date(2027, 2, 15), reopens=reopens)["open"]
+    assert trade_offers.window("week 11", 9, 17, today=date(2026, 11, 1), reopens=reopens)["open"]
+
+
+def test_pending_offers_die_at_the_deadline():
+    now = datetime(2026, 12, 3, 20, tzinfo=timezone.utc)
+    pending = {"id": "a", "status": "pending", "created_at": "2026-11-10T12:00:00Z", "from_league_team_id": "me",
+               "to_league_team_id": "t2", "players": [], "picks": []}
+    closed = {"open": False, "reopens_on": "2027-02-15"}
+    assert to.expired(pending, closed, now)
+    assert not to.expired({**pending, "status": "accepted"}, closed, now)
+    assert to.center([pending], "me", {"t2": "B"}, {}, now=now, win=closed)["sent"] == []
+    # After trading reopens, offers sent before the reopen day stay dead; new ones are fine.
+    later = datetime(2027, 2, 20, 20, tzinfo=timezone.utc)
+    reopened = {"open": True, "reopens_on": "2027-02-15"}
+    assert to.expired(pending, reopened, later)
+    assert not to.expired({**pending, "created_at": "2027-02-16T12:00:00Z"}, reopened, later)
+    # In season (reopen day still ahead) nothing expires.
+    assert not to.expired(pending, {"open": True, "reopens_on": "2027-02-15"}, now)
+    assert len(to.center([pending], "me", {"t2": "B"}, {}, now=now, win={"open": True})["sent"]) == 1

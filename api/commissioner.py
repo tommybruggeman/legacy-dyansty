@@ -114,8 +114,14 @@ def overview(client: Any, league_id: str) -> dict[str, Any]:
                          for p in people if str(p.get("league_team_id")) == t["team_id"]]
         row["invites"] = [{"id": i["id"], "email": i["email"], "role": i["role"]} for i in invites if str(i.get("league_team_id")) == t["team_id"]]
         out.append(row)
-    switch = (client.table("league_app_transactions").select("enabled,own_from_week").eq("league_id", league_id).limit(1).execute().data or [{}])[0]
-    return {"teams": out, "switch": {"enabled": bool(switch.get("enabled")), "own_from_week": switch.get("own_from_week")}}
+    try:
+        switch = (client.table("league_app_transactions").select("enabled,armed,own_from_week,went_live_at").eq("league_id", league_id)
+                  .limit(1).execute().data or [{}])[0]
+    except Exception:  # before the go-live SQL (20261228) runs
+        switch = (client.table("league_app_transactions").select("enabled,own_from_week").eq("league_id", league_id).limit(1).execute().data or [{}])[0]
+    test = bool((client.table("leagues").select("is_test").eq("id", league_id).limit(1).execute().data or [{}])[0].get("is_test"))
+    return {"teams": out, "switch": {"enabled": bool(switch.get("enabled")), "armed": bool(switch.get("armed")), "test": test,
+                                     "own_from_week": switch.get("own_from_week"), "went_live_at": switch.get("went_live_at")}}
 
 
 def add_player(client: Any, *, league_id: str, season: int, team_id: str, player_id: str, salary: float, years: int, notes: str) -> None:
@@ -155,8 +161,8 @@ def contract_for(client: Any, league_id: str, player_id: str) -> dict[str, Any]:
     if not rows:
         raise ValueError("That player doesn't have a contract.")
     c = rows[0]
-    seasons = (client.table("contract_seasons").select("season,salary,obligation_status").eq("contract_id", c["id"])
-               .order("season").execute().data or [])
+    seasons = sorted(client.rpc("read_contract_seasons_authenticated", {"p_league_id": league_id, "p_contract_ids": [c["id"]]})
+                     .execute().data or [], key=lambda r: int(r["season"]))
     live = [s for s in seasons if s.get("obligation_status") in ("active", "scheduled")]
     return {"contract_id": c["id"], "team_id": c["league_team_id"], "end_season": c["end_season"],
             "seasons": [{"season": s["season"], "salary": float(s["salary"])} for s in live]}

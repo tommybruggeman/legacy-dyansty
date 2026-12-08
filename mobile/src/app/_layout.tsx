@@ -12,6 +12,7 @@ import { SessionProvider, useSession } from '../lib/session';
 import { installCrashReporter, touchLogger, useScreenTime } from '../lib/telemetry';
 import { colors } from '../lib/theme';
 import { useLiveUpdates } from '../lib/liveUpdates';
+import { useFreshStart } from '../lib/freshStart';
 
 export { ScreenError as ErrorBoundary } from '../components/ScreenState';
 
@@ -24,6 +25,7 @@ function RootStack() {
   const signedIn = !!session;
   useLiveUpdates();
   useScreenTime(signedIn);
+  useFreshStart(signedIn);
   useEffect(() => {
     if (!signedIn) return;
     registerIfAllowed();
@@ -49,6 +51,7 @@ function RootStack() {
         <Stack.Screen name="delete-account" />
         <Stack.Screen name="profile" />
         <Stack.Screen name="league-rules" />
+        <Stack.Screen name="history" />
         <Stack.Screen name="prospects" />
         <Stack.Screen name="commissioner" />
         <Stack.Screen name="commish-team" />

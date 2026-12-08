@@ -3,6 +3,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
+import { TradeBanner } from '../../components/home/TradeBanner';
 
 import { DraftBoard } from '../../components/home/DraftBoard';
 import { ProspectCard } from '../../components/home/ProspectCard';
@@ -82,6 +83,7 @@ export default function Home() {
         </Pressable>
       </View>
 
+      <TradeBanner />
       {data.phase === 'recap' ? <Recap data={data} /> : null}
       {data.phase === 'game_day' ? <GameDay data={data} /> : null}
       {data.phase === 'playoffs' ? <Playoffs data={data} /> : null}
@@ -562,7 +564,7 @@ function LineupCheck({ issues }: { issues: LivePlayer[] }) {
           {p.player_id ? <Text style={styles.chev}>›</Text> : null}
         </Pressable>
       ))}
-      {issues.length ? <Text style={[ui.sub, styles.gap]}>Set your lineup in Sleeper.</Text> : null}
+      {issues.length ? <Text style={[ui.sub, styles.gap]}>Swap them out before kickoff.</Text> : null}
     </Card>
   );
 }

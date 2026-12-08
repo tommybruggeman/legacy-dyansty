@@ -15,6 +15,7 @@ import { apiGet, apiSend, type PlayerPage, type WaiverSheet, useApi } from '../.
 import { LIVE_REFRESH_MS } from '../../components/team/TeamView';
 import { colors } from '../../lib/theme';
 import { useTargets } from '../../lib/targets';
+import { useTradesOpen } from '../../lib/tradesOpen';
 
 export { ScreenError as ErrorBoundary } from '../../components/ScreenState';
 
@@ -31,6 +32,7 @@ export default function Player() {
   const { data, error, loading, reload } = useApi<PlayerPage>(`/players/${id}`, live ? LIVE_REFRESH_MS : 0);
   useEffect(() => setLive(!!data?.live), [data]);
   const { isTarget, toggle } = useTargets();
+  const tradesOpen = useTradesOpen();
 
   if (loading && !data) return <Loading label={passedName || 'player'} />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
@@ -75,8 +77,9 @@ export default function Player() {
   const action = data.is_mine
     ? { label: 'Drop', style: styles.pillDrop, onPress: data.transactions_enabled ? dropHim : sleeper }
     : c || data.rostered_by
-      // The trade page itself shows the closed screen after the deadline, and Send opens Sleeper until the switch is on.
-      ? { label: 'Trade', style: styles.pillTrade, onPress: ownerTeam ? () => router.push({ pathname: '/trade/[teamId]', params: { teamId: ownerTeam, add: data.player_id, from: name } }) : sleeper }
+      // Past the deadline the pill is grey and can't be tapped; Send opens Sleeper until the switch is on.
+      ? !tradesOpen ? { label: 'Trade', style: styles.pillClosed, onPress: undefined }
+      : { label: 'Trade', style: styles.pillTrade, onPress: ownerTeam ? () => router.push({ pathname: '/trade/[teamId]', params: { teamId: ownerTeam, add: data.player_id, from: name } }) : sleeper }
       : { label: 'Bid', style: styles.pillBid, onPress: data.transactions_enabled ? bid : sleeper };
 
   return (
@@ -92,7 +95,7 @@ export default function Player() {
               <Text style={[styles.pill, h.healthy ? styles.pillOk : styles.pillOut]}>{h.healthy ? 'Healthy' : h.status}</Text>
             </View>
             {/* Same spot and size for Drop (yours), Trade (another owner's) and Bid (free agent). */}
-            <Pressable onPress={action.onPress} hitSlop={6} style={styles.actionWrap}>
+            <Pressable onPress={action.onPress} disabled={!action.onPress} hitSlop={6} style={styles.actionWrap}>
               <Text style={[styles.action, action.style]}>{action.label}</Text>
             </Pressable>
           </View>
@@ -169,7 +172,7 @@ export default function Player() {
         ) : !c && data.rostered_by ? (
           <Pressable style={styles.card} onPress={data.rostered_by.team_id ? () => router.push(`/team/${data.rostered_by!.team_id}`) : undefined}>
             <Text style={styles.cardTitle}>Contract</Text>
-            <Text style={styles.small}>On {owner || 'a'}'s roster in Sleeper · contract not entered yet</Text>
+            <Text style={styles.small}>On {owner || 'a'}'s roster · contract not entered yet</Text>
           </Pressable>
         ) : c ? (
           <View style={styles.card}>
@@ -304,6 +307,7 @@ const styles = StyleSheet.create({
   pillTrade: { color: colors.bg, backgroundColor: colors.gold },
   pillDrop: { color: '#FFD9D9', backgroundColor: '#7A2F2F' },
   pillBid: { color: '#D5E6FF', backgroundColor: '#2C4A6E' },
+  pillClosed: { color: colors.muted, backgroundColor: colors.row, opacity: 0.6 },
   pillOk: { color: colors.live, borderWidth: 1, borderColor: '#2F7A57' },
   pillOut: { color: '#E8826F', borderWidth: 1, borderColor: '#7A3F35' },
   tiles: { flexDirection: 'row', gap: 8 },

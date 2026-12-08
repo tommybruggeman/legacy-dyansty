@@ -62,8 +62,13 @@ export async function apiSend<T>(method: 'POST' | 'DELETE', path: string, body?:
   }));
   const result = await response.json().catch(() => null);
   if (!response.ok) throw failure(response.status, result);
+  // A move (trade, bid, drop, lineup, commissioner change) changes what other pages show: badges, banners,
+  // My moves, rosters. Every page loaded before it reloads quietly the next time it's in view (Tommy, 2026-12-03).
+  if (MOVE_PATHS.test(path)) staleBefore = Date.now();
   return result as T;
 }
+
+const MOVE_PATHS = /^\/(trade-offers|waivers|my-team|commissioner|home\/decisions|front-office\/moves|me\/league)\b/;
 
 // Posts as the signed-in owner and reads a newline-delimited JSON stream,
 // calling onEvent for each line as it arrives.
@@ -133,14 +138,29 @@ async function recall(path: string): Promise<Saved | null> {
 // fresh numbers instead, and only falls back to the saved copy if they take longer than HOLD_MS.
 const LIVE_SAVED_MS = 30_000;
 const HOLD_MS = 2_500;
+// Coming back after a gap (Tommy, 2026-12-03: Home still showed Tuesday's recap on Thursday).
+// Away STALE_MS or more: every page reloads the next time it's in view, not just the one on screen.
+// Away RESET_MS or more, or it's a new day: the app goes back to Home and pages show the loader until
+// their fresh copy lands, so an old phase (recap, last week's scores) is never drawn. Same for a saved
+// copy from an earlier day when the app starts cold. Reads only, so no extra cost beyond the page loads.
+export const STALE_MS = 5 * 60_000;
+export const RESET_MS = 6 * 60 * 60_000;
+const day = (t: number) => new Date(t).toDateString();
+let staleBefore = 0; // anything loaded before this reloads the next time its page is in view
+let blankBefore = 0; // ...and is hidden behind the loader while it does
 function looksLive(value: any): boolean {
   if (!value || typeof value !== 'object') return false;
   if (value.phase === 'game_day' || value.phase === 'playoffs') return true; // Home
   if (value.is_final === false) return true; // Matchups, box scores
   return value.week?.is_final === false; // team pages
 }
+function tooOld(saved: Saved | undefined | null): boolean {
+  if (!saved) return false;
+  return saved.at < blankBefore || Date.now() - saved.at > RESET_MS || day(saved.at) !== day(Date.now());
+}
 function tooOldToShow(saved: Saved | undefined | null): boolean {
-  return !!saved && Date.now() - saved.at > LIVE_SAVED_MS && looksLive(saved.value);
+  if (!saved) return false;
+  return tooOld(saved) || (Date.now() - saved.at > LIVE_SAVED_MS && looksLive(saved.value));
 }
 
 export async function clearApiCache() {
@@ -169,12 +189,27 @@ export async function refreshPage(back = false) {
 }
 
 // Coming back to the app (from the background, the lock screen widget or Face ID) reloads every call on the
-// page in view straight away, live or not, so nothing waits for the next tick or a pull.
-let wasAway = false;
+// page in view straight away, live or not, so nothing waits for the next tick or a pull. After a gap the
+// other pages catch up when they're next in view (see staleBefore), and after a long gap the app goes Home.
+const longReturn = new Set<() => void>();
+export function onLongReturn(fn: () => void): () => void {
+  longReturn.add(fn);
+  return () => { longReturn.delete(fn); };
+}
+let leftAt = 0;
 AppState.addEventListener('change', (state) => {
-  if (state === 'background') wasAway = true;
-  if (state === 'active' && wasAway) {
-    wasAway = false;
+  if (state === 'background' && !leftAt) leftAt = Date.now();
+  if (state === 'active' && leftAt) {
+    const now = Date.now();
+    const away = now - leftAt;
+    const newDay = day(leftAt) !== day(now);
+    leftAt = 0;
+    if (away >= RESET_MS || newDay) {
+      staleBefore = blankBefore = now;
+      longReturn.forEach((fn) => fn());
+    } else if (away >= STALE_MS) {
+      staleBefore = now;
+    }
     refreshPage(true);
   }
 });
@@ -209,12 +244,16 @@ export function useApi<T>(path: string, refreshEvery = 0) {
   const sent = useRef(0);
   const drawn = useRef(0);
   const since = useRef(0); // when the newest unanswered load went out (0 = none)
+  const loadedAt = useRef(0); // when the copy on screen was loaded, or the last load went out (for staleBefore)
+  const retried = useRef(false);
+  const again = useRef<(quiet?: boolean, now?: boolean) => Promise<void>>(async () => undefined);
   // quiet = no spinner. Timer ticks (now = false) skip while a load is out, so they never stack; opening a page,
   // coming back to the app and pulls (now = true) always send. fallback = saved copy to show if this load fails.
   const load = useCallback(async (quiet = false, now = false, fallback?: T) => {
     if (!now && since.current && Date.now() - since.current < GET_TIMEOUT_MS) return;
     const mine = ++sent.current;
     since.current = Date.now();
+    loadedAt.current = Math.max(loadedAt.current, since.current);
     if (!quiet) setLoading(true);
     const started = Date.now();
     try {
@@ -234,9 +273,17 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       remember(path, value);
       if (!same) setData(value);
       setError(null);
+      retried.current = false;
     } catch (e: any) {
       if (fallback != null && shown.current == null) setData(fallback);
       else if (!quiet) setError(e?.message ?? 'Something went wrong.');
+      // A quiet refresh that fails would leave an old copy up with no sign (the server waking up can pass
+      // the timeout), so an old copy gets one more try a few seconds later.
+      const old = fallback != null || (memory.get(path)?.at ?? 0) < Date.now() - STALE_MS;
+      if (old && !retried.current && mine === sent.current) {
+        retried.current = true;
+        setTimeout(() => { if (mine === sent.current) again.current(true, true); }, 4_000);
+      }
       try {
         loadReporter?.(path, Date.now() - started, String(e?.message ?? 'error'));
       } catch {
@@ -247,6 +294,7 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       if (!quiet) setLoading(false);
     }
   }, [path]);
+  again.current = load;
 
   useEffect(() => {
     let live = true;
@@ -254,6 +302,7 @@ export function useApi<T>(path: string, refreshEvery = 0) {
     recall(path).then((saved) => {
       if (!live) return;
       if (saved && !tooOldToShow(saved)) {
+        loadedAt.current = Math.max(loadedAt.current, saved.at);
         setData(saved.value as T);
         setLoading(false);
         load(true, true);
@@ -262,7 +311,8 @@ export function useApi<T>(path: string, refreshEvery = 0) {
       // Nothing saved, or old live scores: wait for the fresh page (old scores only if it is slow or fails).
       setData(null);
       const old = (saved?.value as T | undefined) ?? undefined;
-      if (old != null) {
+      // Old live scores from earlier today show if the fresh page is slow; a copy from before a long gap only if it fails.
+      if (old != null && !tooOld(saved)) {
         hold = setTimeout(() => {
           if (live && shown.current == null) {
             setData(old);
@@ -278,13 +328,26 @@ export function useApi<T>(path: string, refreshEvery = 0) {
     };
   }, [path, load]);
 
+  // Reload this page now: after a long gap the old copy goes behind the loader (shown again only if the load
+  // fails), and live scores show as updating; otherwise it refreshes quietly.
+  const catchUp = useCallback((back?: boolean) => {
+    if (loadedAt.current && loadedAt.current < blankBefore && shown.current != null) {
+      const old = shown.current;
+      setData(null);
+      return load(false, true, old);
+    }
+    return load(!(back && looksLive(shown.current)), true);
+  }, [load]);
+
+  const focused = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      // Back in the app with live scores on screen: show the page as updating until the fresh numbers land.
-      const reload = (back?: boolean) => load(!(back && looksLive(shown.current)), true);
-      onPage.add(reload);
-      return () => { onPage.delete(reload); };
-    }, [load]),
+      onPage.add(catchUp);
+      // Back on a page that was loaded before a gap away from the app: reload it (the first focus is the load above).
+      if (focused.current && loadedAt.current < staleBefore) catchUp();
+      focused.current = true;
+      return () => { onPage.delete(catchUp); };
+    }, [catchUp]),
   );
 
   // Live pages also catch up the moment you come back to them from another tab, instead of showing old scores
@@ -711,6 +774,9 @@ export type LeaguePlayers = {
   season: number; last_season: number; season_started: boolean; players: LeaguePlayer[]; owners: LeagueOwner[];
   plan_question?: string; // the ★ Saved chip's GM question (from build 38)
   positions?: string[]; // positions this league starts, so no kicker filter in a league without one (from build 39)
+  // The Bid / Drop / Trade button under each row (from 2026-12): my open bids by player, Sunday free agency, and
+  // offseason (no games left), which makes every chip sort by Points.
+  actions?: { enabled: boolean; free_agency_open: boolean; my_bids: Record<string, number>; offseason: boolean };
 };
 export type ExpiringPlayer = {
   player_id: string; name: string; pos: string; nfl_team: string; owner_name: string; team_id: string; salary: number;
@@ -916,7 +982,7 @@ export type HomeData = {
 export type TradeAsset = { player_id: string; contract_id: string; name: string; pos: string; nfl_team: string; salary: number; years: number; ppg: number | null; value: number };
 export type TradePick = { pick_id: string; label: string; year: number; round: number; value: number };
 export type TradeSideData = { team_id: string; owner_name: string; team_name?: string | null; avatar?: string | null; cap_space: number; cap_by_year?: CapYear[]; players: TradeAsset[]; picks: TradePick[] };
-export type TradeWindow = { open: boolean; deadline_week: number | null; reopens_after_week: number; message: string | null };
+export type TradeWindow = { open: boolean; deadline_week: number | null; reopens_after_week: number; reopens_on?: string | null; reopens_label?: string | null; message: string | null };
 // Past the deadline the server sends only enabled/window/season (the app shows the closed screen).
 // cap_dollar_value: one dollar of cap space on the GM read's value scale (players and picks use the same scale).
 export type TradeBuilder = { enabled: boolean; window?: TradeWindow; season?: number; sleeper_league_id: string; salary_cap: number; cap_dollar_value?: number; me: TradeSideData; them: TradeSideData; add: string | null };
@@ -931,19 +997,23 @@ export type Bid = { id: string; player: BidPlayer; bid: number; drop: BidPlayer 
 export type BidResult = { kind: 'bid'; id: string; status: 'won' | 'lost' | 'failed'; line: string; player: BidPlayer; bid: number;
   bids: { owner: string; bid: number; won: boolean; mine: boolean }[]; decided_at: string };
 export type TradeResult = Offer & { kind: 'trade'; line: string; sent_by_you: boolean };
-export type Transactions = { enabled: boolean; needs_answer: Offer[]; sent: Offer[]; bids: Bid[]; results: (TradeResult | BidResult)[]; pending: number };
+export type Transactions = { enabled: boolean; trades_open?: boolean; needs_answer: Offer[]; sent: Offer[]; bids: Bid[]; results: (TradeResult | BidResult)[]; pending: number };
 // The Bid / Add sheet for one free agent, and the Drop confirm (players carries each drop's dead cap).
 export type WaiverSheet = {
   enabled: boolean;
   season: number;
-  faab_left: number;
+  faab_left: number; // older servers: FAAB; now cap space left, floored at $0
+  cap_left?: number; // cap space left this season (can be negative): what a bid comes out of (from 2026-12)
+  salary_cap?: number;
+  roster_count?: number;
+  roster_slots?: number;
   free_agency_open: boolean;
   next_run: string;
   my_bid: { id: string; bid: number; drop_player_id: string | null } | null;
   roster_full: boolean;
   locked: boolean;
   players: (BidPlayer & { salary: number; dead_cap_text: string; designation: 'taxi' | 'ir' | null; locked: boolean;
-    dead_cap: { this_season: number; total: number; through: number | null } })[];
+    dead_cap: { this_season: number; total: number; through: number | null; by_season?: { season: number; amount: number; salary: number }[] } })[];
 };
 
 // Settings (behind the initials circle on Home).
@@ -972,7 +1042,7 @@ export type CommishTeam = {
   people: { user_id: string; email: string | null; role: string }[];
   invites: { id: string; email: string; role: string }[];
 };
-export type CommishHome = { season: number; activity?: boolean; teams: CommishTeam[]; switch: { enabled: boolean; own_from_week: number | null } };
+export type CommishHome = { season: number; activity?: boolean; teams: CommishTeam[]; switch: { enabled: boolean; armed?: boolean; test?: boolean; own_from_week: number | null; went_live_at?: string | null } };
 export type CommishField = { key: string; label: string; kind: 'money' | 'int' | 'pct' | 'bool' | 'text'; value: number | string | boolean | null };
 export type ScoringRow = { group: string; rule: string; key: string; points: number };
 export type CommishRules = { fields: CommishField[]; scoring: ScoringRow[] };
@@ -1016,3 +1086,33 @@ export type ProspectEdition = {
   sources: { title: string; url: string }[];
 };
 export type ProspectPage = { edition: ProspectEdition | null; starred: string[] };
+
+// League History (Settings > History): every season since the league began, computed from our own tables.
+export type HistoryFinish = { season: number; rank: number; playoff: number | null };
+export type HistoryOwner = {
+  name: string; titles: number; finals: number; playoffs: number; seasons: number; w: number; l: number; sp: number; t5: number;
+  pf: number; pa: number; avg_finish: number; best_finish: number; playoff_w: number; playoff_l: number;
+  best_week: { points: number; season: number; week: number }; finishes: HistoryFinish[];
+};
+export type HistoryChampion = {
+  season: number; in_progress?: boolean; leader?: string; note?: string; champion?: string; runner_up?: string; third?: string | null;
+  score?: number | null; opp_score?: number | null; seed?: number; record?: string; roster?: { name: string; position: string; started?: boolean }[];
+};
+export type HistoryTableRow = { rank: number; name: string; sp: number; w: number; l: number; t5: number; pf: number; pa: number; playoff: number | null };
+export type HistoryGame = { season: number; week: number; pts: number; opp: number; won: boolean | null; playoff: boolean };
+export type HistoryPair = { w: number; l: number; pf: number; pa: number; games: HistoryGame[] };
+export type HistoryRecord = { label: string; name: string; value: string; detail: string; group?: string };
+export type HistoryTradeGrade = {
+  owner: string; wins: number; grade: string; par: number; cap: number; proj: number; fair_share: number | null; settling: boolean;
+  pieces: { name: string; par: number; cap: number; weeks: number; still: boolean }[];
+};
+export type HistoryTrade = { key?: string; season: number; week: number; date: string; summary?: string | null;
+  sides: { owner: string; gets: string[]; grade?: HistoryTradeGrade | null }[] };
+export type HistoryRing = { name: string; position: string; count: number; started: number; wins: { season: number; owner: string; started: boolean }[] };
+export type HistoryPick = { pick: string; overall: number; owner: string; player: string; pos: string };
+export type LeagueHistory = {
+  league: string; first_season: number; seasons: number[]; me: string;
+  owners: Record<string, { team_name: string | null; team_abbr: string | null }>;
+  champions: HistoryChampion[]; alltime: HistoryOwner[]; tables: Record<string, HistoryTableRow[]>;
+  h2h: Record<string, Record<string, HistoryPair>>; records: HistoryRecord[]; rings?: HistoryRing[]; trades: HistoryTrade[]; drafts: Record<string, HistoryPick[]>;
+};

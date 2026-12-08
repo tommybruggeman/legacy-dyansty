@@ -10,12 +10,26 @@ from typing import Any, Iterable, Mapping
 
 import streamlit as st
 
-from api import waivers
+from api import teams, waivers
 
 
 def _error(exc: Exception) -> str:
     body = getattr(getattr(exc, "response", None), "text", "")  # PostgREST puts the database's error code in the body
     return waivers.friendly(Exception(f"{exc} {body}"))
+
+
+def cap_left(client: Any, league_id: str, team_id: str, season: int) -> float:
+    """Cap space left this season: what a bid comes out of (Tommy, 2026-12-03), same number as the app's bid sheet."""
+    state = teams.load_team_state(client, league_id, season, team_id)
+    return teams.cap_by_year([state], teams.salary_cap(client, league_id), team_id)[0]["space"]
+
+
+def _freed(client: Any, league_id: str, team_id: str, season: int, drop: Mapping[str, Any]) -> float:
+    """Cap a drop frees this season: his salary minus the dead cap that stays behind (the league's rate, $1 free)."""
+    salary = float(drop.get("salary") or 0)
+    rows = client.table("league_rules").select("default_dead_cap_pct").eq("league_id", league_id).limit(1).execute().data or []
+    pct = float(rows[0]["default_dead_cap_pct"]) if rows and rows[0].get("default_dead_cap_pct") is not None else 50.0
+    return salary - (0.0 if salary <= 1 else round(salary * pct / 100, 2))
 
 
 def render_waiver_card(client: Any, *, league_id: str, team_id: str, season: int, players: Iterable[Mapping[str, Any]]) -> None:
@@ -31,17 +45,19 @@ def render_waiver_card(client: Any, *, league_id: str, team_id: str, season: int
     mine = [p for p in players if p.get("is_mine") and not p.get("designation")]
     label = lambda p: f"{p['name']} ({p.get('pos') or '?'}, {p.get('nfl_team') or 'FA'})"
     now = datetime.now(timezone.utc)
-    ledger = client.table("faab_ledger").select("amount").eq("league_id", league_id).eq("league_team_id", team_id).eq("season", season).execute().data or []
-    left = round(sum(float(r["amount"]) for r in ledger), 2)
+    left = cap_left(client, league_id, team_id, season)
+    cap = teams.salary_cap(client, league_id)
     open_now = waivers.free_agency_open(now)
 
     with st.container(border=True, key="fa_waiver_card"):
         st.markdown("### Pickups")
-        st.caption(f"${left:g} FAAB left. " + ("Sunday free agency is open: adds go through now at $1."
+        st.caption(f"{waivers.usd(left) if left >= 0 else '-' + waivers.usd(-left)} cap space left (bids come out of it). " + ("Sunday free agency is open: adds go through now at $1."
                                                 if open_now else f"Bids run {waivers.run_label(waivers.next_run(now))}. Highest bid wins; a tie goes to the earlier bid."))
         target = st.selectbox("Free agent", [None] + free, format_func=lambda p: "Choose a player" if p is None else label(p), key="waiver_target")
         drop = st.selectbox("Drop (optional)", [None] + mine, format_func=lambda p: "Nobody" if p is None else label(p), key="waiver_drop")
-        bid = 1 if open_now else st.number_input("Bid ($)", min_value=0, max_value=int(left) if left >= 0 else 0, value=min(1, int(left)), step=1, key="waiver_bid")
+        bid = 1 if open_now else st.number_input("Bid ($)", min_value=0, max_value=int(cap), value=1, step=1, key="waiver_bid")
+        if not open_now and bid > left + (_freed(client, league_id, team_id, season, drop) if drop else 0):
+            st.warning("A win puts you over the cap. Get under before Sunday's first kickoff or you forfeit that week.")
         if st.button("Add now for $1" if open_now else "Place bid", key="waiver_send", use_container_width=True, disabled=target is None):
             request = {"league_id": league_id, "player_id": target["player_id"], "drop_player_id": drop["player_id"] if drop else None}
             try:

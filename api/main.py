@@ -20,7 +20,8 @@ from api import box_score as box_score_mod
 from api import account, demo, usage_log
 from league_ai import screenshots
 from api import gm_moves
-from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
+from api import league_history
+from api import activity, alerts, cache, commissioner, owner_settings, profiles, prospects, front_office, game_week, home, league, lineups, live_activity, market, market_week, nfl_live, own_league, player, playoffs, projections, teams, trade_feed, trade_offers, waivers
 from season_engine import SeasonResolver
 from services import matchups_view
 from services.season_rollover_owner_ui import OwnerRolloverDecisionError, OwnerRolloverDecisionService
@@ -935,6 +936,15 @@ def _team_page(client: Client, ctx: dict[str, Any], team_id: str, week: int | No
         detail["roster"] = teams.week_lineup(detail["roster"], this_week["starter_ids"], this_week.get("bench_ids", []),
                                              ctx["slots"], teams.player_info(client, past_ids), teams.player_ppg(ctx["sleeper_id"], weeks))
         detail["lineup"] = None
+    elif this_week and not detail.get("lineup") and this_week.get("starter_ids"):
+        # Lineups still set in Sleeper: show who is actually being scored this week (the matchup's starters).
+        # Sleeper's roster list can lag behind a swap, which put the wrong player in the lineup here.
+        ids = this_week["starter_ids"]
+        r = detail["roster"]
+        held = {p["player_id"] for p in r["starters"] + r["bench"] + r["taxi"] + r["ir"]}
+        shown = [p.get("player_id") or "" for p in detail["roster"]["starters"]]
+        if ids != shown and all(p in held for p in ids if p and p != "0"):
+            detail["roster"] = teams.scored_lineup(detail["roster"], ids, ctx["slots"])
     try:
         weeks = _team_weeks(client, ctx, summary["roster_id"])
     except Exception as exc:
@@ -942,6 +952,13 @@ def _team_page(client: Client, ctx: dict[str, Any], team_id: str, week: int | No
         weeks = None
     return {"season": ctx["season"], "salary_cap": cap, "sleeper_league_id": ctx["sleeper_id"], **detail, "week": this_week, "weeks": weeks,
             "current_week": current}
+
+
+def contract_seasons(client: Client, league_id: str, ids: list[str]) -> list[dict[str, Any]]:
+    """Season rows for these contracts (contract_seasons is closed to direct reads; the checked SQL function reads it)."""
+    if not ids or not league_id:
+        return []
+    return client.rpc("read_contract_seasons_authenticated", {"p_league_id": league_id, "p_contract_ids": ids}).execute().data or []
 
 
 def _add_contract_lengths(client: Client, state: dict[str, Any], team_id: str) -> None:
@@ -952,7 +969,7 @@ def _add_contract_lengths(client: Client, state: dict[str, Any], team_id: str) -
     if not ids:
         return
     def load() -> dict[str, int]:
-        rows = client.table("contract_seasons").select("contract_id,season").in_("contract_id", ids).execute().data or []
+        rows = contract_seasons(client, str(state.get("league_id") or ""), ids)
         out: dict[str, int] = {}
         for r in rows:
             out[str(r["contract_id"])] = out.get(str(r["contract_id"]), 0) + 1
@@ -1466,12 +1483,19 @@ def commissioner_remove_member(member_user_id: str, owner: tuple[Client, Any] = 
 def commissioner_switch(body: CommishSwitch, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
     client, user = owner
     ctx = _commissioner_ctx(client, user)
-    result = _commish_call(commissioner.set_switch, client, ctx["league_id"], body.enabled, body.own_from_week)
-    if body.enabled:  # FAAB moves into the app with the switch: each team starts with what it has left on Sleeper
-        try:
-            commissioner.seed_faab(client, ctx["league_id"], int(ctx["season"]), league.sleeper_league_id(client, ctx["league_id"]))
+    from_week = body.own_from_week
+    if body.enabled and not from_week:  # arming needs a week: the first playoff week (Settings)
+        from league_ai.settings_store import load_settings
+        from_week = playoffs.rules_of(load_settings(client, ctx["league_id"]))["playoff_week_start"]
+    result = _commish_call(commissioner.set_switch, client, ctx["league_id"], body.enabled, from_week)
+    # A real league only arms here (it goes live by itself once the week before own_from_week is final). A test
+    # league goes live right away. No FAAB to seed: bids come out of cap space (Tommy, 2026-12-03).
+    if body.enabled and (result or {}).get("enabled"):
+        try:  # the bid tie order (reverse standings)
+            from api import go_live
+            go_live.save_priority(client, ctx["league_id"], league.sleeper_league_id(client, ctx["league_id"]), int(ctx["season"]))
         except Exception as exc:
-            print(f"APP_FAAB_SEED_ERROR {type(exc).__name__}", flush=True)
+            print(f"APP_PRIORITY_ERROR {type(exc).__name__}", flush=True)
     cache.clear()
     return {"ok": True, "switch": result}
 
@@ -1606,6 +1630,8 @@ def place_on_ir(body: IrRequest, owner: tuple[Client, Any] = Depends(owner_clien
             "normal_annual_charge": float(row.get("contract_cap_hit") or row.get("cap_hit") or 0),
         }}).execute()
     except Exception as exc:
+        if "ir_not_injured" in str(exc):
+            raise HTTPException(status_code=400, detail=teams.IR_NOT_INJURED)
         raise HTTPException(status_code=400, detail=f"IR move was not saved: {exc}")
     cache.forget("state", ctx["league_id"])
     return {"ok": True}
@@ -1708,17 +1734,51 @@ def all_players(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, 
     ctx = _season_context(client, user)
     state = _season_state(client, ctx)
     pool, ppg = _market_ppg(client, ctx)
+    own = _transactions_on(client, ctx["league_id"])  # in the app, our contracts alone say who is rostered
     try:
-        rosters = league.sleeper.get(f"league/{ctx['sleeper_id']}/rosters") or []
+        rosters = [] if own else league.sleeper.get(f"league/{ctx['sleeper_id']}/rosters") or []
     except Exception:
         rosters = []
     ids = _saved_ids(client, ctx["league_id"]) or []
     result = market.all_players(pool, state, ppg, _league_team_rows(client, ctx["league_id"]), rosters, ctx["team_id"],
-                                keep_ids=ids, kickers=not ctx["slots"] or "K" in ctx["slots"])
+                                keep_ids=ids, kickers=not ctx["slots"] or "K" in ctx["slots"], own_rosters=own)
     _add_this_week(client, ctx, result["players"])
+    result["actions"] = _market_actions(client, ctx)
     # The ★ Saved chip's "Plan these moves with the GM" question.
     result["plan_question"] = market.strategy_question(market.targets(ids, state, ctx["team_id"], pool, ppg), ctx["season"])
     return result
+
+
+def _market_actions(client: Client, ctx: dict[str, Any]) -> dict[str, Any]:
+    """What the Bid / Drop / Trade button under each Market row needs: the league switch, Sunday free agency, my open
+    bids ({player_id: bid}), and the season phase that picks each chip's default sort (Tommy, 2026-12-03)."""
+    lid = ctx["league_id"]
+    now = datetime.now(timezone.utc)
+    bids: dict[str, float] = {}
+    if ctx.get("team_id"):
+        try:
+            rows = (client.table("app_waiver_claims").select("player_id,bid").eq("league_team_id", ctx["team_id"])
+                    .eq("status", "pending").execute().data or [])
+            bids = {str(r["player_id"]): float(r["bid"]) for r in rows}
+        except Exception as exc:
+            print(f"APP_MARKET_BIDS_ERROR {type(exc).__name__}", flush=True)
+    return {"enabled": _transactions_on(client, lid), "free_agency_open": waivers.free_agency_open(now),
+            "my_bids": bids, "offseason": _season_over(client, lid)}
+
+
+def _season_over(client: Client, league_id: str) -> bool:
+    """No fantasy games left to play: nothing is final yet this season (preseason), or the league's last playoff
+    week is final, by our own game week. Market then sorts every chip by Points."""
+    state = game_week.state(client)
+    if not state:
+        return False
+    try:
+        from league_ai.settings_store import load_settings
+        last = min(int(load_settings(client, league_id).playoff_week_start or 15) + 2, game_week.REGULAR_WEEKS)
+    except Exception:
+        last = 17
+    done = int(state.get("last_final") or 0)
+    return done == 0 or done >= last
 
 
 def _add_this_week(client: Client, ctx: dict[str, Any], rows: list[dict[str, Any]]) -> None:
@@ -1832,6 +1892,25 @@ def remove_target(player_id: str, owner: tuple[Client, Any] = Depends(owner_clie
     return _change_target(owner, player_id, False)
 
 
+@app.get("/league/history")
+def league_history_view(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
+    """Settings > History: champions, rings, all-time standings, seasons, rivals, records, trades and drafts since the
+    league began (api/league_history.py, our own tables only). Shared by the league for 10 minutes."""
+    client, user = owner
+    team = resolve_team(client, user)
+    lid = team["league_id"]
+
+    def build() -> dict[str, Any]:
+        rows = _league_team_rows(client, lid)
+        name = ((client.table("leagues").select("name").eq("id", lid).limit(1).execute().data or [{}])[0].get("name")) or "League"
+        teams_in = [{"owner_name": t["owner_name"], "team_name": t.get("team_name"), "team_abbr": t.get("team_abbr"),
+                     "sleeper_roster_id": t.get("roster_id")} for t in rows]
+        return league_history.load(client, lid, name, teams_in, None)
+
+    data = cache.cached(("league_history", lid), 600, build)
+    return {**data, "me": team.get("owner_name")}
+
+
 @app.get("/league/activity")
 def league_activity(limit: int = Query(150, ge=1, le=500), owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
     """Every trade, pickup, drop and draft pick, newest first (api/activity.py); the website's Activity page shows the same."""
@@ -1930,6 +2009,50 @@ class TradeOffer(BaseModel):
     get_cap: float | dict[str, float] = 0
 
 
+@app.post("/trade-builder/{team_id}/take")
+def trade_take_view(team_id: str, body: TradeOffer, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
+    """The GM's take on the trade being built: how it changes YOUR team, in a few sentences (api/trade_take.py)."""
+    from api import trade_take
+
+    client, user = owner
+    ctx = _season_context(client, user)
+    data = trade_builder(team_id, None, owner)
+    if not data["window"]["open"]:
+        raise HTTPException(status_code=400, detail="Trades are closed.")
+    me, them = data["me"], data["them"]
+    pick = lambda side, pieces: [x for x in side["players"] + side["picks"]  # noqa: E731
+                                 if any((p.contract_id and p.contract_id == x.get("contract_id")) or (p.pick_id and p.pick_id == x.get("pick_id")) for p in pieces)]
+    gives, gets = pick(me, body.give), pick(them, body.get)
+    if not gives and not gets:
+        return {"text": ""}
+    season = int(ctx["season"])
+    def this_year(c: Any) -> float:
+        years = trade_offers.cap_years(c)
+        return float(years.get(None, 0.0) + years.get(season, 0.0))
+    give_now, get_now = this_year(body.give_cap), this_year(body.get_cap)
+    rows, _, _, _ = _league_teams(client, ctx)
+    mine = next((t for t in rows if t["team_id"] == ctx["team_id"]), {})
+    record = f"{int(mine.get('wins') or 0)}-{int(mine.get('losses') or 0)}" if mine else None
+    place = f"{_ordinal(int(mine['rank']))} of {len(rows)}" if mine.get("rank") else None
+    f = trade_take.facts(
+        me=me, gives=gives, gets=gets, slots=[s for s in (ctx.get("slots") or []) if s not in {"BN", "IR", "TAXI"}], season=season,
+        record=record, place=place, partner=(them.get("owner_name") or "they").split(" ")[0],
+        cap_left={season: trade_take.cap_after(me.get("cap_space") or 0, gives, gets, get_now, give_now)},
+        their_cap_left={season: trade_take.cap_after(them.get("cap_space") or 0, gets, gives, give_now, get_now)},
+    )
+    key = trade_take.key_of(ctx["league_id"], ctx["team_id"], gives, gets, (body.give_cap, body.get_cap))
+    try:
+        out = trade_take.take(f, key=key, client=client, league_id=ctx["league_id"], user_id=str(user.id))
+    except Exception as exc:
+        print(f"TRADE_TAKE_FAILED {type(exc).__name__}", flush=True)
+        raise HTTPException(status_code=502, detail="The GM couldn't read this one just now.")
+    return {"text": out["text"]}
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 @app.post("/trade-offers")
 def send_trade_offer(body: TradeOffer, owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
     """Send an offer (or a counter, with parent_offer_id). The database checks ownership, locks and the league switch."""
@@ -1956,8 +2079,16 @@ def answer_trade_offer(offer_id: str, action: str, owner: tuple[Client, Any] = D
     if action not in {"accept", "decline", "cancel"} or not trade_offers.is_uuid(offer_id):
         raise HTTPException(status_code=400, detail="Unknown action.")
     ctx = resolve_team(client, user)
-    if action == "accept" and not _trade_window(client, ctx["league_id"])["open"]:
-        raise HTTPException(status_code=400, detail=trade_offers.CLOSED)
+    if action == "accept":
+        win = _trade_window(client, ctx["league_id"])
+        if not win["open"]:
+            raise HTTPException(status_code=400, detail=trade_offers.CLOSED)
+        try:  # an offer sent before the deadline died with it, even after trading reopens
+            row = (client.table("trade_offers").select("status,created_at").eq("id", offer_id).limit(1).execute().data or [None])[0]
+        except Exception:
+            row = None
+        if row and trade_offers.expired(row, win):
+            raise HTTPException(status_code=400, detail="That offer expired at the trade deadline.")
     try:
         result = client.rpc("respond_trade_offer_authenticated", {"p_request": {"offer_id": offer_id, "action": action}}).execute().data
     except Exception as exc:
@@ -1974,7 +2105,13 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
     client, user = owner
     team = resolve_team(client, user)
     on = _transactions_on(client, team["league_id"])
-    empty = {"enabled": on, "needs_answer": [], "sent": [], "bids": [], "results": [], "pending": 0}
+    # Past the deadline every Trade button in the app is greyed out (Tommy, 2026-12-03); the app reads it here.
+    try:
+        win = _trade_window(client, team["league_id"])
+    except Exception:
+        win = None
+    trades_open = bool((win or {}).get("open", True))
+    empty = {"enabled": on, "trades_open": trades_open, "needs_answer": [], "sent": [], "bids": [], "results": [], "pending": 0}
     if not on or not team.get("team_id"):
         return empty
     try:
@@ -1984,7 +2121,7 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
         return empty
     owner_of = {t["team_id"]: t["owner_name"] for t in _league_team_rows(client, team["league_id"])}
     ids = [str(i.get("player_id")) for r in rows for i in (r.get("players") or []) if i.get("player_id")]
-    data = trade_offers.center(rows, str(team["team_id"]), owner_of, teams.player_info(client, ids))
+    data = trade_offers.center(rows, str(team["team_id"]), owner_of, teams.player_info(client, ids), win=win)
     data["results"] = [{**r, "line": trade_offers.result_line(r)} for r in data["results"]]
     try:
         claims = (client.table("app_waiver_claims").select("*").eq("league_id", team["league_id"])
@@ -1994,7 +2131,7 @@ def transactions(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str,
     bid_ids = [str(c.get(k)) for c in claims for k in ("player_id", "drop_player_id") if c.get(k)]
     bids = waivers.bids_view(claims, str(team["team_id"]), owner_of, teams.player_info(client, bid_ids))
     results = sorted(data["results"] + bids["results"], key=lambda r: str(r.get("decided_at") or ""), reverse=True)
-    return {"enabled": on, **data, "bids": bids["bids"], "results": results, "pending": data["pending"] + len(bids["bids"])}
+    return {"enabled": on, "trades_open": trades_open, **data, "bids": bids["bids"], "results": results, "pending": data["pending"] + len(bids["bids"])}
 
 
 # ---- Pickups and drops ------------------------------------------------------------
@@ -2030,12 +2167,13 @@ def waiver_sheet(player_id: str, owner: tuple[Client, Any] = Depends(owner_clien
     state = _my_state(client, ctx)
     lid, me, season = ctx["league_id"], str(ctx["team_id"]), ctx["season"]
     now = datetime.now(timezone.utc)
-    ledger = client.table("faab_ledger").select("amount").eq("league_id", lid).eq("league_team_id", me).eq("season", season).execute().data or []
+    cap = cache.cached(("cap", lid), 600, lambda: teams.salary_cap(client, lid))
+    cap_left = teams.cap_by_year([state], cap, me)[0]["space"]  # bids come out of cap space (Tommy, 2026-12-03)
     mine = (client.table("app_waiver_claims").select("id,bid,drop_player_id").eq("league_team_id", me)
             .eq("player_id", player_id).eq("status", "pending").limit(1).execute().data or [])
     roster = [r for r in state.get("roster", []) if str(r.get("league_team_id")) == me and r.get("contract_agreement_id")]
     ids = [str(r["contract_agreement_id"]) for r in roster]
-    seasons = client.table("contract_seasons").select("contract_id,season,cap_hit,salary,obligation_status").in_("contract_id", ids).execute().data if ids else []
+    seasons = contract_seasons(client, lid, ids)
     by_contract: dict[str, list[dict[str, Any]]] = {}
     for row in seasons or []:
         by_contract.setdefault(str(row["contract_id"]), []).append(row)
@@ -2055,7 +2193,9 @@ def waiver_sheet(player_id: str, owner: tuple[Client, Any] = Depends(owner_clien
     slots = len([s for s in (_roster_positions(client, lid)) if s not in ("TAXI", "IR")])
     active = sum(1 for p in players if not p["designation"])
     return {
-        "enabled": _transactions_on(client, lid), "season": season, "faab_left": round(sum(float(r["amount"]) for r in ledger), 2),
+        "enabled": _transactions_on(client, lid), "season": season, "cap_left": cap_left, "salary_cap": cap,
+        "faab_left": max(cap_left, 0.0),  # builds before 2026-12 cap the bid stepper here
+        "roster_count": active, "roster_slots": slots,
         "free_agency_open": waivers.free_agency_open(now), "next_run": waivers.run_label(waivers.next_run(now)),
         "my_bid": ({"id": str(mine[0]["id"]), "bid": float(mine[0]["bid"]), "drop_player_id": mine[0].get("drop_player_id")} if mine else None),
         "roster_full": bool(slots) and active >= slots, "players": players,
@@ -2157,7 +2297,7 @@ def front_office_home(owner: tuple[Client, Any] = Depends(owner_client)) -> dict
 
 def _chat_images(body: ChatRequest) -> list[screenshots.Shot]:
     try:
-        return screenshots.clean([i.model_dump() for i in body.images or []])
+        return [screenshots.fit(s) for s in screenshots.clean([i.model_dump() for i in body.images or []])]
     except screenshots.ScreenshotError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

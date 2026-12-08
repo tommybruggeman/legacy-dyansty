@@ -30,7 +30,7 @@ export default function MyTeam() {
   }, [refresh]));
   const open = calls.data?.calls;
   const callsCard = open && open.players.some((p) => !p.choice)
-    ? <YourCalls calls={open} sleeperId={calls.data!.sleeper_league_id} onChange={calls.refresh} />
+    ? <YourCalls calls={open} onChange={calls.refresh} />
     : null;
 
   if (loading && !data) return <Loading label="your team" />;

@@ -2,7 +2,9 @@
 
 Shared by the app server (/league/activity, League > Activity and Home's "Latest in the league") and the website's
 Activity page. Past seasons come from league_history_events (synced nightly); this season is read straight from
-Sleeper's transactions (cached a couple of minutes), so a move shows up within minutes of happening.
+Sleeper's transactions (cached a couple of minutes), so a move shows up within minutes of happening. Once the league
+runs in the app (league_app_transactions.went_live_at), moves come from the app's own records instead (app_rows:
+contract_events + app_waiver_claims), and anything done in Sleeper after that moment is left out.
 Trades carry the full trade card (api/trade_feed.py).
 """
 from __future__ import annotations
@@ -66,6 +68,74 @@ def live_rows(league_id: str, sleeper_id: str, season: int, week: int, league_te
     ids = {str(p) for t in txs for p in list((t.get("adds") or {})) + list((t.get("drops") or {}))}
     info = {pid: {"full_name": r.get("full_name"), "position": r.get("position")} for pid, r in players(ids).items()}
     return build_transaction_events(league_id, season, txs, owners, info, contracts), waiver_bids(txs, owners)
+
+
+def _group(key: str) -> tuple[str, str]:
+    """(transaction id, leg) from an app move's idempotency key: an add and the drop made for it share one id."""
+    k = str(key or "")
+    for prefix, leg in (("waiver-drop:", "d"), ("waiver:", "a"), ("owner-drop:", "d")):
+        if k.startswith(prefix):
+            return k[len(prefix):].split(":")[0], leg
+    if k.startswith("owner-add:"):
+        rest = k[len("owner-add:"):].split(":")
+        return rest[0], ("d" if rest[1:2] == ["drop"] else "a")
+    return "", ""
+
+
+def week_of(when: str, gamedays: Mapping[int, str]) -> int:
+    """The NFL week a move belongs to: the first week whose last game day is on or after it (gamedays: week -> last day)."""
+    day = str(when or "")[:10]
+    return next((w for w in sorted(gamedays) if gamedays[w] >= day), max(gamedays, default=0))
+
+
+def app_rows(events: Iterable[Mapping[str, Any]], claims: Mapping[str, Mapping[str, Any]], owner_of: Mapping[str, str],
+             info: Mapping[str, Mapping[str, Any]], league_id: str, season: int, gamedays: Mapping[int, str]) -> list[dict[str, Any]]:
+    """The app's pickups and drops shaped like league_history_events rows. events: contract_events rows (signed /
+    released) made by app moves; claims: app_waiver_claims by id (for the winning bid)."""
+    out = []
+    for e in events:
+        tid, leg = _group(e.get("idempotency_key"))
+        if not tid or (leg == "a") != (e.get("event_type") == "signed"):
+            continue
+        pid = str(e.get("player_id") or "")
+        p = info.get(pid) or {}
+        claim = claims.get(tid) if str(e.get("idempotency_key") or "").startswith("waiver") else None
+        kind = "drop" if leg == "d" else ("waiver" if claim else "add")
+        bid = _f(claim.get("bid")) if claim and kind == "waiver" else None
+        out.append({"league_id": league_id, "event_id": f"app:{tid}:{leg}{pid}", "kind": kind, "season": season,
+                    "week": week_of(str(e.get("created_at") or ""), gamedays), "occurred_at": e.get("created_at"),
+                    "owner_name": owner_of.get(str(e.get("league_team_id"))), "player_id": pid, "player_name": p.get("full_name") or pid,
+                    "position": p.get("position"), "faab_bid": bid, "contract_salary": (max(bid, 1.0) if bid is not None else (1.0 if kind == "add" else None)),
+                    "contract_years": 1 if kind != "drop" else None, "details": {"type": "waiver" if kind == "waiver" else "free_agent", "source": "app"}})
+    return out
+
+
+def app_since(client: Any, league_id: str) -> str | None:
+    """When the league moved into the app (None while it still runs on Sleeper)."""
+    try:
+        row = (client.table("league_app_transactions").select("enabled,went_live_at").eq("league_id", league_id)
+               .limit(1).execute().data or [{}])[0]
+    except Exception:  # before the go-live SQL (20261228)
+        return None
+    return str(row["went_live_at"]) if row.get("enabled") and row.get("went_live_at") else None
+
+
+def load_app_rows(client: Any, league_id: str, season: int, since: str, league_teams: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    from api import teams
+    events = (client.table("contract_events").select("idempotency_key,event_type,player_id,league_team_id,created_at")
+              .eq("league_id", league_id).in_("event_type", ["signed", "released"]).gte("created_at", since)
+              .order("created_at").limit(2000).execute().data or [])
+    events = [e for e in events if _group(e.get("idempotency_key"))[0]]
+    claims = {str(c["id"]): c for c in (client.table("app_waiver_claims").select("id,bid").eq("league_id", league_id)
+                                         .eq("status", "won").gte("decided_at", since).execute().data or [])}
+    games = client.table("nfl_games").select("week,gameday").eq("season", season).eq("game_type", "REG").limit(400).execute().data or []
+    gamedays: dict[int, str] = {}
+    for g in games:
+        if g.get("week") and g.get("gameday"):
+            gamedays[int(g["week"])] = max(gamedays.get(int(g["week"]), ""), str(g["gameday"])[:10])
+    owner_of = {str(t.get("team_id") or t.get("id")): t.get("owner_name") for t in league_teams}
+    info = teams.player_info(client, {str(e.get("player_id")) for e in events})
+    return app_rows(events, claims, owner_of, info, league_id, season, gamedays)
 
 
 def merge(history: list[Mapping[str, Any]], live: list[Mapping[str, Any]], season: int) -> list[Mapping[str, Any]]:
@@ -160,6 +230,42 @@ def drafts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def app_trade_cards(rows: Iterable[Mapping[str, Any]], season: int, week: int, owner_of: Mapping[str, str],
+                    contracts: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Accepted app trades -> the same trade cards as Sleeper trades (api/trade_feed.group's shape).
+    Cap space sent in the trade shows where Sleeper trades showed FAAB."""
+    out = []
+    for r in rows:
+        a, b = str(r.get("from_league_team_id")), str(r.get("to_league_team_id"))
+        sides = []
+        for team in (a, b):
+            got = [i for i in r.get("players") or [] if str(i.get("to_league_team_id")) == team]
+            gave = [i for i in r.get("players") or [] if str(i.get("from_league_team_id")) == team]
+            pay = lambda i: float((contracts.get(str(i.get("player_id"))) or {}).get("salary") or 0)  # noqa: E731
+            cap_in = sum(float(c.get("amount") or 0) for c in r.get("cap") or [] if str(c.get("to_league_team_id")) == team)
+            cap_out = sum(float(c.get("amount") or 0) for c in r.get("cap") or [] if str(c.get("from_league_team_id")) == team)
+            sides.append({
+                "owner": owner_of.get(team, "Another team"),
+                "players": [{"player_id": str(i.get("player_id")), "name": i.get("name") or "Player", "pos": "",
+                             "salary": pay(i) or None, "years": (contracts.get(str(i.get("player_id"))) or {}).get("years")} for i in got],
+                "picks": [{"label": str(i.get("label") or "Pick"), "original_owner": None}
+                          for i in r.get("picks") or [] if str(i.get("to_league_team_id")) == team],
+                "faab": round(cap_in - cap_out, 2),
+                "cap_change": round(sum(pay(i) for i in got) - sum(pay(i) for i in gave), 2),
+            })
+        at = str(r.get("decided_at") or "")
+        out.append({"id": f"app-{r.get('id')}", "season": season, "week": week, "date": at[:10], "at": at,
+                    "owners": [s["owner"] for s in sides], "sides": sides})
+    return out
+
+
+def app_trades(client: Any, league_id: str, season: int, week: int, league_teams: list[Mapping[str, Any]],
+               contracts: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    rows = client.rpc("read_league_trades_authenticated", {"p_league_id": league_id}).execute().data or []
+    owner_of = {str(t.get("team_id")): str(t.get("owner_name") or "") for t in league_teams}
+    return app_trade_cards(rows, season, week, owner_of, contracts)
+
+
 def feed(client: Any, league_id: str, sleeper_id: str, current: tuple[int, int], league_teams: list[Mapping[str, Any]],
          contracts: Mapping[str, Mapping[str, Any]], *, week: int, dead_cap: Mapping[tuple[str, str], Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Everything, newest first: {items, seasons}. current = (season, last finished week); week = this NFL week."""
@@ -175,8 +281,20 @@ def feed(client: Any, league_id: str, sleeper_id: str, current: tuple[int, int],
     except Exception as exc:
         print(f"ACTIVITY_LIVE_ERROR {type(exc).__name__}: {exc}", flush=True)
         live, bids = [], {}
+    since = app_since(client, league_id)
+    if since:  # the league runs in the app: Sleeper moves after the switch don't count, the app's own moves do
+        live = [r for r in live if str(r.get("occurred_at") or "") < since]
+        try:
+            live += load_app_rows(client, league_id, season, since, league_teams)
+        except Exception as exc:
+            print(f"ACTIVITY_APP_ERROR {type(exc).__name__}", flush=True)
     rows = merge(rows, live, season)
     trades = trade_feed.group([r for r in rows if r.get("kind") == "trade"])
+    if since:  # trades made in the app (Tommy: the league must be able to see all trades)
+        try:
+            trades += app_trades(client, league_id, season, week, league_teams, contracts)
+        except Exception as exc:
+            print(f"ACTIVITY_APP_TRADES_ERROR {type(exc).__name__}", flush=True)
     trade_feed.enrich(client, trades, sleeper_id, current, team_ids)
     items = trades + moves(rows) + drafts(rows)
     info = teams.player_info(client, {p["player_id"] for i in items if i["kind"] != "trade" for p in i.get("adds", []) + i.get("drops", []) + i.get("picks", [])})

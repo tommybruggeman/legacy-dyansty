@@ -39,6 +39,7 @@ KINDS: dict[str, str] = {
     "playoffs": "Playoffs",
     "rollover": "Rollover",
     "shotgun": "Shotgun watch",
+    "app_moves": "Moves made in Sleeper",
 }
 KIND_NOTES: dict[str, str] = {
     "lineup": "A starter is out for the season, on bye, or a slot is empty, before kickoff.",
@@ -54,8 +55,9 @@ KIND_NOTES: dict[str, str] = {
     "playoffs": "You clinched a spot, and when the bracket is set.",
     "rollover": "The day a new season starts.",
     "shotgun": "Monday at 5 PM ET, only if you can still finish last that week.",
+    "app_moves": "A reminder when you change something in Sleeper after the league moved into the app.",
 }
-NOT_LIMITED = {"cap", "status"}  # never counted toward (or stopped by) the weekly limit (status has its own switch)
+NOT_LIMITED = {"cap", "status", "app_moves"}  # never counted toward (or stopped by) the weekly limit (status has its own switch)
 
 
 # ---- time helpers -----------------------------------------------------------------------------------
@@ -357,6 +359,16 @@ def trade_offer_answered(*, offer_id: str, partner: str, accepted: bool) -> Aler
 def trade_completed(*, trade_id: str, league_name: str | None) -> Alert:
     return Alert("trades", f"trade:{trade_id}", "", f"A trade was completed in {league_name or 'your league'}",
                  f"/activity?focus={trade_id}")
+
+
+def sleeper_move(*, key: str) -> Alert:
+    """An owner changed something in Sleeper after the league moved into the app (Tommy's wording, 2026-12-03)."""
+    return Alert("app_moves", key, "All changes are handled in Legacy Dynasty now",
+                 "Your change in Sleeper didn't count. Make it here instead.", "/my-team")
+
+
+def trades_open(*, season: int) -> Alert:
+    return Alert("trades", f"trades-open:{season}", "Trading is open again", "Trades are back on in Legacy Dynasty.", "/my-team")
 
 
 def clinched(*, season: int) -> Alert:

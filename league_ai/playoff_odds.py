@@ -35,10 +35,15 @@ def mean_sd(spread: float, games: int, k: float | None = None, prior_games: floa
 
 
 def simulate(table: Mapping[str, tuple[float, float]], means: Mapping[str, float], schedule: Schedule, *, spread: float = DEFAULT_SPREAD,
-             spots: int = PLAYOFF_SPOTS, sims: int = SIMS, seed: int = 7, mean_spread: float = 0.0) -> dict[str, float]:
+             spots: int = PLAYOFF_SPOTS, sims: int = SIMS, seed: int = 7, mean_spread: float = 0.0,
+             live: Mapping[str, tuple[float, ...]] | None = None) -> dict[str, float]:
     """table: owner -> (standing points, points for) so far. means: owner -> expected weekly points.
     schedule: one list of (owner, owner) games per remaining week. mean_spread: sd of each team's season-long
-    offset from its expected points (see mean_sd). Returns owner -> playoff chance (0-1)."""
+    offset from its expected points (see mean_sd). live: owner -> (projected final, sd of what's still to come) for
+    the FIRST week of the schedule when it is being played right now (a third value, the share of the lineup's points
+    still to play, is only used for what-ifs): that week is drawn from the live scores
+    (points banked plus the rest still projected) instead of the team's usual expected points.
+    Returns owner -> playoff chance (0-1)."""
     teams = sorted(set(table) | set(means))
     if not teams:
         return {}
@@ -50,8 +55,11 @@ def simulate(table: Mapping[str, tuple[float, float]], means: Mapping[str, float
         sp = {t: float(table.get(t, (0, 0))[0]) for t in teams}
         pf = {t: float(table.get(t, (0, 0))[1]) for t in teams}
         season_mu = {t: mu[t] + rng.gauss(0.0, mean_spread) for t in teams} if mean_spread > 0 else mu
-        for games in schedule:
-            scores = {t: rng.gauss(season_mu[t], spread) for t in teams}
+        for i, games in enumerate(schedule):
+            if i == 0 and live:
+                scores = {t: rng.gauss(live[t][0], live[t][1]) if t in live else rng.gauss(season_mu[t], spread) for t in teams}
+            else:
+                scores = {t: rng.gauss(season_mu[t], spread) for t in teams}
             for a, b in games:
                 if a in scores and b in scores:
                     win = a if scores[a] > scores[b] else b
@@ -110,7 +118,7 @@ class OddsModel:
     """Everything a simulation needs for one league-week, loaded once: results so far, schedule, spread and expected points."""
 
     def __init__(self, rows: list[Mapping[str, Any]], means: Mapping[str, float], week: int, playoff_start: int,
-                 schedule_for: Callable[[range], Schedule]):
+                 schedule_for: Callable[[range], Schedule], live: Mapping[str, tuple[float, ...]] | None = None):
         self.week, self.playoff_start = int(week), int(playoff_start)
         self._odds: dict[str, float] | None = None
         self.week_wins: dict[str, dict[str, Any]] = {}  # this week's matchup odds, when the caller has them
@@ -126,6 +134,8 @@ class OddsModel:
         self.last_final = min(max(played, default=0), self.week - 1)
         self.full_schedule = [[(self.name(a), self.name(b)) for a, b in games] for games in schedule_for(range(max(1, self.last_final), self.playoff_start))]
         self.mean_spread = mean_sd(self.spread, self.last_final)
+        # This week's live scores (league_ai.live_week) count only when the week being played is the next one to finish.
+        self.live = {self.name(k): v for k, v in (live or {}).items()} if live and self.last_final == self.week - 1 else {}
 
     def remaining(self) -> Schedule:
         return self.full_schedule[1:] if self.last_final >= 1 else self.full_schedule
@@ -133,9 +143,20 @@ class OddsModel:
     def odds(self, means: Mapping[str, float] | None = None) -> dict[str, float]:
         if means is None:
             if self._odds is None:
-                self._odds = simulate(standings_through(self.rows, self.last_final), self.means, self.remaining(), spread=self.spread, mean_spread=self.mean_spread)
+                self._odds = simulate(standings_through(self.rows, self.last_final), self.means, self.remaining(), spread=self.spread,
+                                      mean_spread=self.mean_spread, live=self.live)
             return self._odds
-        return simulate(standings_through(self.rows, self.last_final), means, self.remaining(), spread=self.spread, mean_spread=self.mean_spread)
+        live = self.live
+        if live:  # a what-if (pickup, trade) changes only the points still to come this week
+            live = {t: (v[0] + (means.get(t, 0.0) - self.means.get(t, 0.0)) * (v[2] if len(v) > 2 else 1.0), *v[1:]) for t, v in live.items()}
+        return simulate(standings_through(self.rows, self.last_final), means, self.remaining(), spread=self.spread, mean_spread=self.mean_spread,
+                        live=live)
+
+    def base_odds(self) -> dict[str, float]:
+        """The odds before this week's live scores (what gets saved and graded for the week)."""
+        if not self.live:
+            return self.odds()
+        return simulate(standings_through(self.rows, self.last_final), self.means, self.remaining(), spread=self.spread, mean_spread=self.mean_spread)
 
     def last_week_odds(self) -> dict[str, float]:
         """The odds as they stood before the last finished week, so the app can show the move."""
@@ -148,7 +169,12 @@ class OddsModel:
         now, before = self.odds(), self.last_week_odds()
         out: dict[str, Any] = {"odds": {t: round(100 * p) for t, p in now.items()},
                                "change": {t: round(100 * (p - before[t])) for t, p in now.items() if t in before},
-                               "weeks_left": len(self.remaining()), "spots": PLAYOFF_SPOTS}
+                               "weeks_left": len(self.remaining()), "spots": PLAYOFF_SPOTS,
+                               "results_through_week": self.last_final}
+        if self.live:
+            out["live_week"] = self.week
+            out["live_note"] = (f"Week {self.week} is being played now: these odds already use its live scores (points banked plus what each "
+                                f"lineup still has to play). 'change' is since before week {self.last_final}.")
         if self.week_wins:
             out["this_week_win_odds"] = {t: f"{round(100 * w['win'])}% to win this week's game vs {w['opp']} (not playoff odds)" for t, w in self.week_wins.items()}
         return out

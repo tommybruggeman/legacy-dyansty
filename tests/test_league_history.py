@@ -64,6 +64,12 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(dylan["opponent_name"], "Roster 9")
         self.assertEqual(build_matchups(LEAGUE, 2026, 9, [{"matchup_id": 1, "roster_id": 1, "points": 0}, {"matchup_id": 1, "roster_id": 2, "points": 0}], self.owners), [])
 
+    def test_matchups_use_commissioner_corrected_score(self):
+        rows = build_matchups(LEAGUE, 2024, 3, [{"matchup_id": 1, "roster_id": 1, "points": 100, "custom_points": 90},
+                                                {"matchup_id": 1, "roster_id": 2, "points": 95, "custom_points": None}], self.owners)
+        first = next(r for r in rows if r["points"] == 90)
+        self.assertFalse(first["won"]); self.assertEqual(first["opponent_points"], 95)
+
 
 EVENTS = [
     {"league_id": LEAGUE, "event_id": "e1", "kind": "trade", "season": 2025, "week": 5, "occurred_at": "2025-10-01", "owner_name": "Tommy Bruggeman", "counterparty_names": ["Chase Seyforth"], "player_name": "Josh Allen", "position": "QB", "summary": "Trade (Chase / Tommy): Josh Allen ..."},
@@ -150,3 +156,16 @@ class PastSeasonContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeasonResultsTest(unittest.TestCase):
+    def test_places_and_title_roster(self):
+        from pipeline.league_history.build import OwnerMap, build_season_results
+        owners = OwnerMap([], [{"roster_id": 3}, {"roster_id": 4}], [{"sleeper_roster_id": 3, "owner_name": "Nick"}, {"sleeper_roster_id": 4, "owner_name": "Chasen"}])
+        rows = build_season_results("L", 2024, [{"p": 1, "w": 3, "l": 4}, {"m": 1, "w": 3, "l": 5}],
+                                    [{"roster_id": 3, "players": ["a", "b"], "starters": ["a"]}], owners,
+                                    {"a": {"full_name": "Jahmyr Gibbs", "position": "RB"}, "b": {"first_name": "Ray", "last_name": "Davis", "position": "RB"}})
+        self.assertEqual([(r["owner_name"], r["playoff_place"]) for r in rows], [("Nick", 1), ("Chasen", 2)])
+        self.assertEqual([(p["name"], p["started"]) for p in rows[0]["title_roster"]], [("Jahmyr Gibbs", True), ("Ray Davis", False)])
+        self.assertIsNone(rows[1]["title_roster"])
+        self.assertEqual(build_season_results("L", 2026, [{"p": 1, "w": None, "l": None}], [], owners, {}), [])

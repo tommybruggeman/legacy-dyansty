@@ -73,7 +73,7 @@ jobs:
       - name: Deploy
         # No min-instances, at most 3 copies: the server must stay on the free tier.
         run: |
-          gcloud run deploy legacy-api --project "$PROJECT" --region "$REGION" --image "$IMG" --cpu-boost --max-instances 3 --quiet
+          gcloud run deploy legacy-api --project "$PROJECT" --region "$REGION" --image "$IMG" --cpu-boost --memory 1Gi --max-instances 3 --quiet
           URL=$(gcloud run services describe legacy-api --project "$PROJECT" --region "$REGION" --format 'value(status.url)')
           curl -fsS "$URL/health"
 
@@ -138,4 +138,4 @@ jobs:
             exit 1
           fi
       - name: Submit to TestFlight
-        run: npx -y eas-cli@latest submit -p ios --profile production --path "$RUNNER_TEMP/legacy.ipa" --non-interactive
+        run: npx -y eas-cli@latest submit -p ios --profile production --path "$RUNNER_TEMP/legacy.ipa" --non-interactive --no-wait

@@ -1,7 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Alert, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Animated, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
+import { useSwipeClose } from '../../components/SwipeSheet';
 
 import { Avatar, Headshot } from '../../components/Pictures';
 import { ErrorState, Loading } from '../../components/ScreenState';
@@ -35,8 +36,10 @@ function grade(gives: number, gets: number) {
 // The trade page: opened from a player page or a team page ("Trade"), from Transactions ("Counter"), or by the GM.
 // Two columns side by side: what you receive and what they receive. "+ Add" opens a sheet with that team's players
 // and picks. After the league's trade deadline it shows only the closed screen.
+const lastName = (name: string) => name.split(' ').slice(1).join(' ') || name;
+
 export default function TradePage() {
-  const { teamId, add, give, get, parent, from } = useLocalSearchParams<{ teamId: string; add?: string; give?: string; get?: string; parent?: string; from?: string }>();
+  const { teamId, add, give, get, parent, revise, from } = useLocalSearchParams<{ teamId: string; add?: string; give?: string; get?: string; parent?: string; revise?: string; from?: string }>();
   const { data, error, loading, reload } = useApi<TradeBuilder>(`/trade-builder/${teamId}${add ? `?add=${add}` : ''}`);
   const [mine, setMine] = useState<Set<string>>(() => ids(give));
   const [theirs, setTheirs] = useState<Set<string>>(() => new Set([...ids(get), ...(add ? [`p:${add}`] : [])]));
@@ -53,6 +56,32 @@ export default function TradePage() {
     });
     return { give: take(data.me, mine), get: take(data.them, theirs) };
   }, [data, mine, theirs]);
+
+  // The GM's take: a few sentences on how this trade changes your team (Tommy, 2026-12-03). It waits until you stop
+  // changing the trade for a moment, and the server remembers each trade for a few hours, so it stays cheap.
+  const takeBody = useMemo(() => {
+    if (!picked || !data?.them) return null;
+    const pieces = (s: NonNullable<typeof picked>['give']) => [...s.players.map((p) => ({ contract_id: p.contract_id })), ...s.picks.map((p) => ({ pick_id: p.pick_id }))];
+    const give = pieces(picked.give);
+    const get = pieces(picked.get);
+    if (!give.length && !get.length) return null;
+    return JSON.stringify({ to_team_id: data.them.team_id, give, get, give_cap: cap.me, get_cap: cap.them });
+  }, [picked, data, cap]);
+  const [gmTake, setGmTake] = useState<{ body: string; text: string | null; failed?: boolean } | null>(null);
+  useEffect(() => {
+    if (!takeBody || data?.window?.open === false) return;
+    let live = true;
+    const timer = setTimeout(async () => {
+      setGmTake({ body: takeBody, text: null });
+      try {
+        const out = await apiSend<{ text: string }>('POST', `/trade-builder/${teamId}/take`, JSON.parse(takeBody));
+        if (live) setGmTake({ body: takeBody, text: out.text || null, failed: !out.text });
+      } catch {
+        if (live) setGmTake({ body: takeBody, text: null, failed: true });
+      }
+    }, 900);
+    return () => { live = false; clearTimeout(timer); };
+  }, [takeBody, teamId, data?.window?.open]);
 
   if (loading && !data) return <Loading label="trade builder" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
@@ -88,8 +117,43 @@ export default function TradePage() {
   const ready = assets > 0 && (picked.give.players.length + picked.give.picks.length + (capTotal(cap.me) > 0 ? 1 : 0)) > 0
     && (picked.get.players.length + picked.get.picks.length + (capTotal(cap.them) > 0 ? 1 : 0)) > 0;
   const capBody = (c: CapByYear) => Object.fromEntries(capYears(c).map((y) => [String(y), c[y]]));
+  // "What this does for you" (Tommy, 2026-12-03: "Even" alone was too thin). Only your side, never a winner, and all
+  // from numbers already on this page, so it costs nothing.
+  const facts = ((): { key: string; text: string; bad?: boolean }[] => {
+    const lines: { key: string; text: string; bad?: boolean }[] = [];
+    const ppgIn = picked.get.players.filter((p) => p.ppg != null);
+    const ppgOut = picked.give.players.filter((p) => p.ppg != null);
+    if (ppgIn.length || ppgOut.length) {
+      const net = ppgIn.reduce((n, p) => n + (p.ppg ?? 0), 0) - ppgOut.reduce((n, p) => n + (p.ppg ?? 0), 0);
+      const who = [...ppgIn.map((p) => `${lastName(p.name)} ${p.ppg!.toFixed(1)} in`), ...ppgOut.map((p) => `${lastName(p.name)} ${p.ppg!.toFixed(1)} out`)].join(', ');
+      lines.push({ key: 'pts', text: `Points: ${net >= 0 ? '+' : '−'}${Math.abs(net).toFixed(1)} a week (${who})` });
+    }
+    const posIn = picked.get.players.map((p) => p.pos);
+    const posOut = picked.give.players.map((p) => p.pos);
+    const rooms = [...new Set([...posIn, ...posOut])].map((pos) => [pos, posIn.filter((x) => x === pos).length - posOut.filter((x) => x === pos).length] as const)
+      .filter(([, n]) => n !== 0).map(([pos, n]) => `${n > 0 ? '+' : '−'}${Math.abs(n)} ${pos}`);
+    if (rooms.length) lines.push({ key: 'rooms', text: `Roster: ${rooms.join(' · ')}` });
+    picked.get.players.forEach((p) => lines.push({ key: `c${p.contract_id}`, text: `${lastName(p.name)}: ${money(p.salary)} a year through ${season + Math.max(1, p.years) - 1}` }));
+    const mine = capAfter.filter((c) => c.me != null);
+    if (mine.length) lines.push({ key: 'cap', bad: mine.some((c) => (c.me ?? 0) < 0),
+      text: `Cap left: ${mine.map((c) => `${money(c.me!)} in ${c.year}`).join(' · ')}${mine.some((c) => (c.me ?? 0) < 0) ? ' · over the cap' : ''}` });
+    if (capAfter.some((c) => (c.them ?? 0) < 0)) lines.push({ key: 'them', bad: true, text: `${them} would be over the cap` });
+    if (picked.give.picks.length) lines.push({ key: 'pg', text: `You give up ${picked.give.picks.map((p) => p.label).join(', ')}` });
+    if (picked.get.picks.length) lines.push({ key: 'pr', text: `You get ${picked.get.picks.map((p) => p.label).join(', ')}` });
+    return lines;
+  })();
+  // With the GM's take showing, only the warnings stay as lines; without it (still reading, or it failed) the plain
+  // numbers show as before.
+  const takeNow = gmTake && gmTake.body === takeBody ? gmTake : null;
+  const forYou = takeNow?.text ? facts.filter((l) => l.bad) : facts;
   // The read never names a winner (Tommy, 2026-11-17): "Even", or nothing.
   const lean = g?.lean === 'fair' ? 'Even' : '';
+  // Tapping the GM read opens the GM with this exact trade to talk over (Tommy, 2026-12-03).
+  const listOf = (side: { players: { name: string }[]; picks: { label: string }[] }, c: CapByYear) =>
+    [...side.players.map((p) => p.name), ...side.picks.map((p) => p.label), ...(capTotal(c) > 0 ? [`$${capTotal(c)} cap space`] : [])].join(', ') || 'nothing';
+  const askGm = () => router.navigate({ pathname: '/front-office', params: {
+    q: `Trade with ${data.them.owner_name}: I get ${listOf(picked.get, cap.them)}; ${them} gets ${listOf(picked.give, cap.me)}. Is this fair, and what would you change?`,
+    at: String(Date.now()) } });
 
   const toggle = (side: 'me' | 'them', key: string, alt?: string) => {
     const [set, setter] = side === 'me' ? [mine, setMine] : [theirs, setTheirs];
@@ -113,6 +177,14 @@ export default function TradePage() {
         get_cap: capBody(cap.them),
         parent_offer_id: parent ?? null,
       });
+      // A revised trade replaces the one you sent: the new offer goes out first, then the old one is cancelled.
+      if (revise) {
+        try {
+          await apiSend('POST', `/trade-offers/${revise}/cancel`);
+        } catch {
+          Alert.alert('Revised offer sent', 'Your earlier offer could not be cancelled. Cancel it on Transactions.');
+        }
+      }
       router.replace('/transactions');
     } catch (e) {
       Alert.alert('Offer not sent', e instanceof Error ? e.message : 'Try again.');
@@ -124,7 +196,7 @@ export default function TradePage() {
   return (
     <Screen>
       <Back label="Back" />
-      <Title eyebrow={parent ? 'COUNTER OFFER' : undefined}>Trade</Title>
+      <Title eyebrow={parent ? 'COUNTER OFFER' : revise ? 'REVISE OFFER' : undefined}>Trade</Title>
       <View style={styles.heads}>
         <View style={styles.head}><Avatar uri={data.me.avatar} name={data.me.team_name || data.me.owner_name} size={30} /><Text style={styles.headText} numberOfLines={1}>{`${me} Receives`}</Text></View>
         <View style={styles.swapGap} />
@@ -138,21 +210,21 @@ export default function TradePage() {
           onClearCap={() => setCap({ ...cap, me: {} })} onAdd={() => setAdding('me')} />
       </View>
 
-      <View style={styles.gm}>
-        <View style={styles.gmTop}><Text style={styles.gmTitle}>GM READ</Text><Text style={styles.gmLean}>{lean}</Text></View>
-        {capAfter.map((c) => {
-          const bad = (c.me ?? 0) < 0 || (c.them ?? 0) < 0;
-          const label = capAfter.length > 1 ? `Cap after (${c.year})` : 'Cap after';
-          return (
-            <Text key={c.year} style={[ui.sub, styles.capLine, bad && styles.capBad]}>
-              {`${label}: you ${c.me == null ? '–' : money(c.me)} · ${them} ${c.them == null ? '–' : money(c.them)}${bad ? ' · over the cap' : ''}`}
-            </Text>
-          );
-        })}
-      </View>
+      <Pressable onPress={askGm} disabled={!assets} style={styles.gm}>
+        <View style={styles.gmTop}><Text style={styles.gmTitle}>HOW THIS HELPS YOUR TEAM</Text><Text style={styles.gmLean}>{lean}</Text></View>
+        {takeNow?.text ? <Text style={styles.takeText}>{takeNow.text}</Text>
+          : assets && !takeNow?.failed ? <Text style={styles.takeWait}>The GM is reading this trade…</Text> : null}
+        {forYou.map((l) => (
+          <View key={l.key} style={styles.forRow}>
+            <Text style={[styles.forDot, l.bad && styles.capBad]}>•</Text>
+            <Text style={[styles.forText, l.bad && styles.capBad]}>{l.text}</Text>
+          </View>
+        ))}
+        {assets ? <Text style={styles.gmAsk}>Talk it over with the GM ›</Text> : null}
+      </Pressable>
 
       <Pressable disabled={!ready || sending} onPress={send} style={[styles.send, (!ready || sending) && styles.sendOff]}>
-        <Text style={styles.sendText}>{sending ? 'Sending…' : data.enabled ? (parent ? 'Send counter' : 'Send offer') : 'Open in Sleeper'}</Text>
+        <Text style={styles.sendText}>{sending ? 'Sending…' : data.enabled ? (parent ? 'Send counter' : revise ? 'Send revised offer' : 'Send offer') : 'Open in Sleeper'}</Text>
       </Pressable>
 
       <AddSheet
@@ -221,10 +293,11 @@ function AddSheet({ visible, title, side, chosen, season, sender, cap, onToggle,
   const players = side.players.filter((p) => (pos === 'All' || p.pos === pos) && (!q || p.name.toLowerCase().includes(q)));
   const years = [...new Set(side.picks.map((p) => p.year))];
   const isOn = (p: TradeAsset) => chosen.has(p.contract_id) || chosen.has(`p:${p.player_id}`);
+  const swipe = useSwipeClose(visible, onClose);
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable style={styles.shade} onPress={onClose} />
-      <View style={styles.sheet}>
+      <Animated.View {...swipe.handlers} style={[styles.sheet, swipe.style]}>
         <View style={styles.grab} />
         <View style={styles.sheetTop}><Text style={styles.sheetTitle}>{title}</Text><Pressable onPress={onClose} hitSlop={8}><Text style={styles.done}>Done</Text></Pressable></View>
         <View style={styles.tabs}>
@@ -243,7 +316,7 @@ function AddSheet({ visible, title, side, chosen, season, sender, cap, onToggle,
           </>
         ) : null}
         {tab === 'Cap' ? <CapPicker cap={cap} side={side} sender={sender} season={season ?? new Date().getFullYear()} onCap={onCap} /> : null}
-        <ScrollView style={[styles.list, tab === 'Cap' && styles.hidden]} contentContainerStyle={{ paddingBottom: 30 }}>
+        <ScrollView style={[styles.list, tab === 'Cap' && styles.hidden]} contentContainerStyle={{ paddingBottom: 30 }} {...swipe.scroll}>
           {tab === 'Cap' ? null : tab === 'Players' ? players.map((p) => (
             <Pressable key={p.contract_id} onPress={() => onToggle(p.contract_id, `p:${p.player_id}`)} style={styles.row}>
               <Headshot playerId={p.player_id} pos={p.pos} team={p.nfl_team} size={40} />
@@ -268,7 +341,7 @@ function AddSheet({ visible, title, side, chosen, season, sender, cap, onToggle,
           {tab === 'Players' && !players.length ? <Text style={[ui.sub, styles.empty]}>No players match.</Text> : null}
           {tab === 'Picks' && !years.length ? <Text style={[ui.sub, styles.empty]}>No tradeable picks.</Text> : null}
         </ScrollView>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -292,7 +365,6 @@ function CapPicker({ cap, side, sender, season, onCap }: {
         <Text style={ui.name}>Total sent</Text>
         <Text style={styles.capTotalValue}>{total > 0 ? `${money(total)} over ${used} season${used === 1 ? '' : 's'}` : '$0'}</Text>
       </View>
-      <Text style={[ui.sub, styles.capNote]}>Tap the amount to type cents. + and − move $1.</Text>
     </ScrollView>
   );
 }
@@ -336,11 +408,11 @@ function Closed({ window, from }: { window: TradeWindow; from?: string }) {
       <View style={styles.closed}>
         <View style={styles.lock}><Text style={styles.lockText}>🔒</Text></View>
         <Text style={styles.closedTitle}>Trades are closed</Text>
-        <Text style={styles.closedText}>{`The trade deadline was Week ${window.deadline_week}. Trading reopens the day after the championship.`}</Text>
+        <Text style={styles.closedText}>{window.message ?? `The trade deadline was Week ${window.deadline_week}. Trading reopens the Monday after the Super Bowl.`}</Text>
         <View style={styles.dates}>
           <View><Text style={styles.dateLabel}>DEADLINE</Text><Text style={styles.dateValue}>{`Week ${window.deadline_week}`}</Text></View>
           <View style={styles.dateLine} />
-          <View><Text style={styles.dateLabel}>REOPENS</Text><Text style={[styles.dateValue, styles.green]}>{`After Week ${window.reopens_after_week}`}</Text></View>
+          <View><Text style={styles.dateLabel}>REOPENS</Text><Text style={[styles.dateValue, styles.green]}>{window.reopens_label ?? `After Week ${window.reopens_after_week}`}</Text></View>
         </View>
         <Pressable onPress={() => router.back()} style={styles.backBtn}><Text style={styles.backText}>{from ? `Back to ${from}` : 'Go back'}</Text></Pressable>
       </View>
@@ -384,6 +456,12 @@ const styles = StyleSheet.create({
   gmTop: { flexDirection: 'row', justifyContent: 'space-between' },
   gmTitle: { color: colors.gold, fontSize: 11, fontWeight: '900', letterSpacing: 1.3 },
   gmLean: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  forRow: { flexDirection: 'row', marginTop: 6 },
+  forDot: { color: colors.gold, fontSize: 14, fontWeight: '900', width: 14 },
+  forText: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 19 },
+  takeText: { color: colors.text, fontSize: 15, lineHeight: 21, marginTop: 8 },
+  takeWait: { color: colors.muted, fontSize: 14, fontStyle: 'italic', marginTop: 8 },
+  gmAsk: { color: colors.gold, fontSize: 13, fontWeight: '800', marginTop: 8 },
   capLine: { textAlign: 'center', marginTop: 6 },
   capBad: { color: '#E07C7C' },
   send: { backgroundColor: colors.gold, borderRadius: 14, paddingVertical: 13, alignItems: 'center', marginTop: 10, marginBottom: 20 },

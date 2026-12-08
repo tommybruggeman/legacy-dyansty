@@ -2,7 +2,7 @@
   "expo": {
     "name": "Legacy Dynasty",
     "slug": "legacy-dynasty",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -13,7 +13,7 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryUsageDescription": "Pick a picture for your team, or screenshots to show your assistant GM."
       },
-      "buildNumber": "115"
+      "buildNumber": "126"
     },
     "android": {
       "adaptiveIcon": {
