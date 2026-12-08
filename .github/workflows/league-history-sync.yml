@@ -4,6 +4,11 @@ on:
   schedule:
     # 10:00 UTC daily (after the NFL data sync); Sleeper transactions and matchups from every season.
     - cron: "0 10 * * *"
+  # and again right after each day's final scores are saved, so a week that just went final (and any record,
+  # standing, title or ring it changes) shows up in History the same morning instead of a day later
+  workflow_run:
+    workflows: ["Final scores"]
+    types: [completed]
   workflow_dispatch:
 
 concurrency:
