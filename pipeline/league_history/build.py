@@ -137,6 +137,12 @@ def build_draft_events(league_id: str, season: int, draft: Mapping[str, Any], pi
     return rows
 
 
+def official_points(team: Mapping[str, Any]) -> float:
+    """The score Sleeper shows: a commissioner-corrected score (custom_points) wins over the computed one."""
+    custom = to_float(team.get("custom_points"))
+    return custom if custom is not None else (to_float(team.get("points")) or 0.0)
+
+
 def build_matchups(league_id: str, season: int, week: int, matchups: Iterable[dict[str, Any]], owners: OwnerMap, *, top_n: int = 5, win_points: int = 2, bonus_points: int = 1, playoff_start_week: int | None = None) -> list[dict[str, Any]]:
     stamp = now_iso()
     by_mid: dict[Any, list[dict[str, Any]]] = {}
@@ -147,7 +153,7 @@ def build_matchups(league_id: str, season: int, week: int, matchups: Iterable[di
         if len(pair) != 2:
             continue
         a, b = pair
-        pa, pb = to_float(a.get("points")) or 0.0, to_float(b.get("points")) or 0.0
+        pa, pb = official_points(a), official_points(b)
         scored.append((a, pa, b, pb))
         scored.append((b, pb, a, pa))
     if not scored or all(p == 0 for _, p, _, _ in scored):
@@ -209,3 +215,29 @@ def build_lineup_events(league_id: str, season: int, week: int, matchups: Iterab
                                  "points": scored, "best": best_lineup_points(pts, pos, slots)},
                      "summary": f"{owner} week {week} lineup: {scored:g} points", "source": "sleeper", "refreshed_at": stamp})
     return rows
+
+
+def build_season_results(league_id: str, season: int, bracket: Iterable[Mapping[str, Any]], final_week_rows: Iterable[Mapping[str, Any]],
+                         owners: OwnerMap, players: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Final places from a finished winners bracket (Sleeper's shape, ours too once the league runs in the app), and the
+    champion's title roster: everyone on their roster in the title game's week, starters marked. [] until the final is decided."""
+    places: dict[int, int] = {}
+    for game in bracket or []:
+        p, w, l = to_int(game.get("p")), to_int(game.get("w")), to_int(game.get("l"))
+        if p and w and l:
+            places[w], places[l] = p, p + 1
+    champ = next((rid for rid, p in places.items() if p == 1), None)
+    if champ is None:
+        return []
+    row = next((r for r in final_week_rows or [] if to_int(r.get("roster_id")) == champ), {})
+    starters = {str(x) for x in row.get("starters") or []}
+    roster = []
+    for pid in [str(x) for x in row.get("players") or []]:
+        info = players.get(pid) or {}
+        name = to_text(info.get("full_name")) or " ".join(x for x in [to_text(info.get("first_name")), to_text(info.get("last_name"))] if x)
+        if name:
+            roster.append({"player_id": pid, "name": name, "position": to_text(info.get("position")) or "", "started": pid in starters})
+    stamp = now_iso()
+    return [{"league_id": league_id, "season": season, "owner_name": owners.name(rid), "roster_id": rid, "playoff_place": p,
+             "title_roster": roster if rid == champ else None, "source": "bracket", "refreshed_at": stamp}
+            for rid, p in sorted(places.items(), key=lambda x: x[1])]

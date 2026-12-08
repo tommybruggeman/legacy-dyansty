@@ -1095,17 +1095,18 @@ export type HistoryOwner = {
 };
 export type HistoryChampion = {
   season: number; in_progress?: boolean; leader?: string; note?: string; champion?: string; runner_up?: string; third?: string | null;
-  score?: number | null; opp_score?: number | null; seed?: number; record?: string; roster?: { name: string; position: string }[];
+  score?: number | null; opp_score?: number | null; seed?: number; record?: string; roster?: { name: string; position: string; started?: boolean }[];
 };
 export type HistoryTableRow = { rank: number; name: string; sp: number; w: number; l: number; t5: number; pf: number; pa: number; playoff: number | null };
 export type HistoryGame = { season: number; week: number; pts: number; opp: number; won: boolean | null; playoff: boolean };
 export type HistoryPair = { w: number; l: number; pf: number; pa: number; games: HistoryGame[] };
 export type HistoryRecord = { label: string; name: string; value: string; detail: string };
 export type HistoryTrade = { season: number; week: number; date: string; sides: { owner: string; gets: string[] }[] };
+export type HistoryRing = { name: string; position: string; count: number; started: number; wins: { season: number; owner: string; started: boolean }[] };
 export type HistoryPick = { pick: string; overall: number; owner: string; player: string; pos: string };
 export type LeagueHistory = {
   league: string; first_season: number; seasons: number[]; me: string;
   owners: Record<string, { team_name: string | null; team_abbr: string | null }>;
   champions: HistoryChampion[]; alltime: HistoryOwner[]; tables: Record<string, HistoryTableRow[]>;
-  h2h: Record<string, Record<string, HistoryPair>>; records: HistoryRecord[]; trades: HistoryTrade[]; drafts: Record<string, HistoryPick[]>;
+  h2h: Record<string, Record<string, HistoryPair>>; records: HistoryRecord[]; rings?: HistoryRing[]; trades: HistoryTrade[]; drafts: Record<string, HistoryPick[]>;
 };

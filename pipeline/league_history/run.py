@@ -11,7 +11,7 @@ import sys
 import traceback
 from typing import Any
 
-from pipeline.league_history.build import OwnerMap, build_draft_events, build_lineup_events, build_matchups, build_transaction_events
+from pipeline.league_history.build import OwnerMap, build_draft_events, build_season_results, build_lineup_events, build_matchups, build_transaction_events
 from pipeline.nfl_data.common import fetch_json, log_run, now_iso, service_client, upsert_rows
 
 SLEEPER = "https://api.sleeper.app/v1"
@@ -153,12 +153,14 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
         events: list[dict[str, Any]] = []
         matchups: list[dict[str, Any]] = []
         done = finished_weeks(client, season)
+        week_rows: dict[int, list[dict[str, Any]]] = {}
         for week in range(1, MAX_WEEKS + 1):
             txs = _get(f"{SLEEPER}/league/{sid}/transactions/{week}") or []
             if app:
                 txs = [t for t in txs if int(t.get("created") or 0) < app["since_ms"]]
             events.extend(build_transaction_events(league_id, season, txs, owners, players, contracts))
             ms = get_matchups(week) or []
+            week_rows[week] = ms
             events.extend(build_lineup_events(league_id, season, week, ms, owners, players, sl.get("roster_positions") or []))
             if done is not None and week not in done:
                 continue  # a week still being played: its partial scores would read as a final result
@@ -172,8 +174,29 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
             events.extend(build_draft_events(league_id, season, draft, picks, owners, players))
         written += upsert_rows(client, "league_history_events", events, on_conflict="league_id,event_id")
         written += upsert_rows(client, "league_matchups", matchups, on_conflict="league_id,season,week,owner_name")
+        written += sync_results(client, league_id, season, sid, app, week_rows, owners, players)
         print(f"[league_history] {league.get('name')} {season}: {len(events)} events, {len(matchups)} matchup rows", flush=True)
     return written
+
+
+def sync_results(client: Any, league_id: str, season: int, sid: str, app: dict[str, Any], week_rows: dict[int, list[dict[str, Any]]],
+                 owners: OwnerMap, players: dict[str, dict[str, Any]]) -> int:
+    """Each finished season's final places and title roster (league_season_results), for History. While the league runs
+    in the app the bracket is ours (api.own_league puts it in place of Sleeper's)."""
+    if app:
+        from api import sleeper as api_sleeper
+        bracket = api_sleeper.get(f"league/{sid}/winners_bracket", ttl=60) or []
+    else:
+        bracket = _get(f"{SLEEPER}/league/{sid}/winners_bracket") or []
+    title_week = max((w for w, ms in week_rows.items() if any((r.get('points') or r.get('custom_points') or 0) for r in ms)), default=0)
+    rows = build_season_results(league_id, season, bracket, week_rows.get(title_week) or [], owners, players)
+    if not rows:
+        return 0
+    try:
+        return upsert_rows(client, "league_season_results", rows, on_conflict="league_id,season,owner_name")
+    except Exception as exc:  # before the History SQL is run
+        print(f"[league_history] season results not saved ({type(exc).__name__})", flush=True)
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:

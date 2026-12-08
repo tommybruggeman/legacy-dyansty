@@ -76,6 +76,7 @@ export function ChampionsView({ h }: { h: LeagueHistory }) {
           </Pressable>
         ),
       )}
+      <Rings h={h} />
       <Card title="Titles">
         {titles.map((o, i) => (
           <View key={o.name} style={[styles.line, i === 0 && styles.lineFirst]}>
@@ -86,6 +87,33 @@ export function ChampionsView({ h }: { h: LeagueHistory }) {
         ))}
       </Card>
     </>
+  );
+}
+
+// Every player on a title roster gets a ring per title (2 titles = 2 rings), with who they won with.
+function Rings({ h }: { h: LeagueHistory }) {
+  const [all, setAll] = useState(false);
+  const rings = h.rings ?? [];
+  if (!rings.length) return null;
+  const shown = all ? rings : rings.slice(0, 8);
+  return (
+    <Card title="Rings" right={<Text style={styles.lineSub}>{rings.length} players</Text>}>
+      {shown.map((r, i) => (
+        <View key={r.name + i} style={[styles.line, i === 0 && styles.lineFirst]}>
+          <Pos label={r.position} />
+          <View style={styles.flex}>
+            <Text style={styles.lineName} numberOfLines={1}>{r.name}</Text>
+            <Text style={styles.lineSub} numberOfLines={1}>{r.wins.map((w) => `${w.season} ${firstName(w.owner)}`).join(' · ')}</Text>
+          </View>
+          <Text style={styles.ringCount}>{'💍'.repeat(Math.min(r.count, 4))}{r.count > 4 ? ` ×${r.count}` : ''}</Text>
+        </View>
+      ))}
+      {rings.length > 8 ? (
+        <Pressable onPress={() => setAll(!all)}>
+          <Text style={styles.showAll}>{all ? 'Show fewer' : `Show all ${rings.length}`}</Text>
+        </Pressable>
+      ) : null}
+    </Card>
   );
 }
 
@@ -205,14 +233,14 @@ export function SeasonsView({ h }: { h: LeagueHistory }) {
 
 // ---------- Rivals: head to head. List = one owner against everyone; Grid = the whole league at once.
 export function RivalsView({ h }: { h: LeagueHistory }) {
-  const [mode, setMode] = useState<'List' | 'Grid'>('List');
+  const [mode, setMode] = useState<'List' | 'Grid'>('Grid');
   const names = h.alltime.map((o) => o.name).sort();
   const chips = [h.me, ...names.filter((n) => n !== h.me)];
   const [who, setWho] = useState(h.me);
   const [open, setOpen] = useState<string | null>(null);
   return (
     <>
-      <Segmented options={['List', 'Grid'] as const} value={mode} onChange={setMode} />
+      <Segmented options={['Grid', 'List'] as const} value={mode} onChange={setMode} />
       {mode === 'List' ? (
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.ownerStrip} contentContainerStyle={styles.ownerInner}>
@@ -390,6 +418,8 @@ const styles = StyleSheet.create({
   lineName: { color: colors.text, fontSize: 15, fontWeight: '700' },
   lineSub: { color: colors.muted, fontSize: 12 },
   cups: { fontSize: 16 },
+  ringCount: { fontSize: 15 },
+  showAll: { color: colors.gold, fontSize: 13, fontWeight: '700', textAlign: 'center', paddingTop: 10 },
   table: { borderWidth: 1, borderColor: colors.line, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.row, marginBottom: 4 },
   th: { backgroundColor: colors.card, paddingVertical: 11 },
   thText: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 1, textAlign: 'center' },
