@@ -45,7 +45,7 @@ export default function Player() {
   const history = data.history ?? [];
   const name = data.name ?? 'Player';
   const owner = c?.owner_name ?? data.rostered_by?.owner_name ?? '';
-  const eyebrow = [data.pos, data.nfl_team, data.age ? `AGE ${Math.floor(data.age)}` : null, c?.is_rookie ? 'ROOKIE' : null].filter(Boolean).join(' · ');
+  const eyebrow = [data.pos, data.inactive ? 'NOT ACTIVE' : data.nfl_team, data.age ? `AGE ${Math.floor(data.age)}` : null, c?.is_rookie ? 'ROOKIE' : null].filter(Boolean).join(' · ');
   const h: PlayerPage['health'] = data.health ?? { healthy: true, status: 'Healthy', detail: null, update: null, return: null, this_week: null, missed: [] };
   // Trade (another owner's player), Drop (yours) or Bid (free agent). Until the league leaves Sleeper, all three open Sleeper.
   const ownerTeam = c?.team_id ?? data.rostered_by?.team_id ?? null;
@@ -92,17 +92,19 @@ export default function Player() {
             <Text style={styles.eyebrow}>{eyebrow}</Text>
             <View style={styles.nameRow}>
               <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{name}</Text>
-              <Text style={[styles.pill, h.healthy ? styles.pillOk : styles.pillOut]}>{h.healthy ? 'Healthy' : h.status}</Text>
+              {data.inactive ? null : <Text style={[styles.pill, h.healthy ? styles.pillOk : styles.pillOut]}>{h.healthy ? 'Healthy' : h.status}</Text>}
             </View>
-            {/* Same spot and size for Drop (yours), Trade (another owner's) and Bid (free agent). */}
-            <Pressable onPress={action.onPress} disabled={!action.onPress} hitSlop={6} style={styles.actionWrap}>
-              <Text style={[styles.action, action.style]}>{action.label}</Text>
-            </Pressable>
+            {/* Same spot and size for Drop (yours), Trade (another owner's) and Bid (free agent). A player out of the NFL gets none. */}
+            {data.inactive ? null : (
+              <Pressable onPress={action.onPress} disabled={!action.onPress} hitSlop={6} style={styles.actionWrap}>
+                <Text style={[styles.action, action.style]}>{action.label}</Text>
+              </Pressable>
+            )}
           </View>
         </View>
 
         <View style={styles.tiles}>
-          <Tile label="SALARY" value={c ? money(c.salary) : data.rostered_by ? '—' : 'FA'} sub={c ? `${c.years_left} yr${c.years_left === 1 ? '' : 's'} left` : data.rostered_by ? 'no contract yet' : 'not signed'} />
+          <Tile label="SALARY" value={c ? money(c.salary) : data.rostered_by || data.inactive ? '—' : 'FA'} sub={c ? `${c.years_left} yr${c.years_left === 1 ? '' : 's'} left` : data.rostered_by ? 'no contract yet' : data.inactive ? 'out of the NFL' : 'not signed'} />
           <Tile label="PPG" value={ls.ppg != null ? ls.ppg.toFixed(1) : '—'} sub={ls.ppg_started != null ? `${ls.ppg_started.toFixed(1)} as starter` : 'this season'} />
           <Tile label={`${data.pos} RANK`} value={ls.rank ? `#${ls.rank.rank}` : '—'} sub="in this league" />
         </View>
@@ -181,7 +183,7 @@ export default function Player() {
           </View>
         ) : null}
 
-        {h.healthy ? (
+        {h.healthy && !data.inactive ? (
           <View onLayout={(e) => setHealthY(e.nativeEvent.layout.y)}>
             <InjuryReport h={h} />
           </View>
@@ -192,7 +194,7 @@ export default function Player() {
           <Text style={styles.askText}>Ask the Front Office about {name.split(' ').slice(-1)[0]}</Text>
         </Pressable>
 
-        {id ? (
+        {id && !data.inactive ? (
           <Pressable onPress={() => toggle(id)} style={[styles.button, isTarget(id) && styles.saved]}>
             <Text style={[styles.buttonText, isTarget(id) && styles.savedText]}>
               {data.is_mine

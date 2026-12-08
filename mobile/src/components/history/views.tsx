@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
 
 import { Pressable } from '../Pressable';
 import { Card, Note, Pos, Segmented, firstName, ordinal } from '../ui';
@@ -8,6 +9,8 @@ import { colors } from '../../lib/theme';
 
 const fmt = (n: number, d = 1) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const team = (h: LeagueHistory, name: string) => h.owners[name]?.team_name ?? '';
+// Any player name in History opens that player's page.
+const openPlayer = (id?: string | null) => (id ? () => router.push({ pathname: '/player/[id]', params: { id } }) : undefined);
 const PLACE = ['', 'Champion', 'Runner-up', '3rd', '4th'];
 
 // Green-to-red heat like the old sheet: best in the column is green, worst is red.
@@ -63,10 +66,10 @@ export function ChampionsView({ h }: { h: LeagueHistory }) {
                 <Text style={styles.rosterHead}>TITLE ROSTER</Text>
                 <View style={styles.rosterWrap}>
                   {(c.roster ?? []).map((p) => (
-                    <View key={p.name} style={styles.rosterChip}>
+                    <Pressable key={p.name} onPress={openPlayer(p.player_id)} style={styles.rosterChip}>
                       <Text style={styles.rosterPos}>{p.position}</Text>
                       <Text style={styles.rosterName}>{p.name}</Text>
-                    </View>
+                    </Pressable>
                   ))}
                 </View>
               </View>
@@ -99,14 +102,14 @@ function Rings({ h }: { h: LeagueHistory }) {
   return (
     <Card title="Rings" right={<Text style={styles.lineSub}>{rings.length} players</Text>}>
       {shown.map((r, i) => (
-        <View key={r.name + i} style={[styles.line, i === 0 && styles.lineFirst]}>
+        <Pressable key={r.name + i} onPress={openPlayer(r.player_id)} style={[styles.line, i === 0 && styles.lineFirst]}>
           <Pos label={r.position} />
           <View style={styles.flex}>
             <Text style={styles.lineName} numberOfLines={1}>{r.name}</Text>
             <Text style={styles.lineSub} numberOfLines={1}>{r.wins.map((w) => `${w.season} ${firstName(w.owner)}`).join(' · ')}</Text>
           </View>
           <Text style={styles.ringCount}>{'💍'.repeat(Math.min(r.count, 4))}{r.count > 4 ? ` ×${r.count}` : ''}</Text>
-        </View>
+        </Pressable>
       ))}
       {rings.length > 8 ? (
         <Pressable onPress={() => setAll(!all)}>
@@ -318,14 +321,14 @@ export function RecordsView({ h }: { h: LeagueHistory }) {
       {h.records.map((r, i) => (
         <View key={r.label}>
         {r.group && r.group !== h.records[i - 1]?.group ? <Text style={styles.recordGroup}>{r.group.toUpperCase()}</Text> : null}
-        <View style={styles.record}>
+        <Pressable onPress={openPlayer(r.player_id)} disabled={!r.player_id} style={styles.record}>
           <View style={styles.flex}>
             <Text style={styles.recordLabel}>{r.label.toUpperCase()}</Text>
             <Text style={styles.recordName}>{r.name}</Text>
             <Text style={styles.recordDetail}>{r.detail}</Text>
           </View>
           <Text style={styles.recordValue}>{r.value}</Text>
-        </View>
+        </Pressable>
         </View>
       ))}
     </>
@@ -353,7 +356,7 @@ export function MovesView({ h }: { h: LeagueHistory }) {
       ) : (
         <View style={styles.table}>
           {picks.map((p, i) => (
-            <View key={p.pick} style={[styles.trWrap, i === 0 && styles.noTop]}>
+            <Pressable key={p.pick} onPress={openPlayer(p.player_id)} disabled={!p.player_id} style={[styles.trWrap, i === 0 && styles.noTop]}>
               <View style={styles.tr}>
                 <Text style={styles.pick}>{p.pick}</Text>
                 <View style={styles.flex}>
@@ -362,7 +365,7 @@ export function MovesView({ h }: { h: LeagueHistory }) {
                 </View>
                 <Pos label={p.pos} />
               </View>
-            </View>
+            </Pressable>
           ))}
         </View>
       )}
@@ -387,9 +390,15 @@ function TradeCard({ t }: { t: HistoryTrade }) {
               <Text style={[styles.sideOwner, styles.flex]} numberOfLines={1}>{firstName(s.owner)}{t.sides.length === 2 ? " gets" : ""}</Text>
               {s.grade ? <Text style={[styles.gradeBadge, { backgroundColor: gradeColor(s.grade.grade) }]}>{s.grade.grade}</Text> : null}
             </View>
-            {s.gets.map((g) => (
-              <Text key={g} style={styles.sideItem}>{g}</Text>
-            ))}
+            {s.gets.map((g, k) =>
+              s.ids?.[k] ? (
+                <Pressable key={g} onPress={openPlayer(s.ids[k])}>
+                  <Text style={styles.sideItem}>{g}</Text>
+                </Pressable>
+              ) : (
+                <Text key={g} style={styles.sideItem}>{g}</Text>
+              ),
+            )}
           </View>
         ))}
       </View>

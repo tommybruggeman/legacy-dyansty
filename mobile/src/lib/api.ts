@@ -590,6 +590,7 @@ export type PlayerPage = {
   name: string;
   pos: string;
   nfl_team: string;
+  inactive?: boolean;
   age: number | null;
   injury: string | null;
   injury_detail: string | null;
@@ -1095,20 +1096,20 @@ export type HistoryOwner = {
 };
 export type HistoryChampion = {
   season: number; in_progress?: boolean; leader?: string; note?: string; champion?: string; runner_up?: string; third?: string | null;
-  score?: number | null; opp_score?: number | null; seed?: number; record?: string; roster?: { name: string; position: string; started?: boolean }[];
+  score?: number | null; opp_score?: number | null; seed?: number; record?: string; roster?: { name: string; position: string; started?: boolean; player_id?: string | null }[];
 };
 export type HistoryTableRow = { rank: number; name: string; sp: number; w: number; l: number; t5: number; pf: number; pa: number; playoff: number | null };
 export type HistoryGame = { season: number; week: number; pts: number; opp: number; won: boolean | null; playoff: boolean };
 export type HistoryPair = { w: number; l: number; pf: number; pa: number; games: HistoryGame[] };
-export type HistoryRecord = { label: string; name: string; value: string; detail: string; group?: string };
+export type HistoryRecord = { label: string; name: string; value: string; detail: string; group?: string; player_id?: string | null };
 export type HistoryTradeGrade = {
   owner: string; wins: number; grade: string; par: number; cap: number; proj: number; fair_share: number | null; settling: boolean;
   pieces: { name: string; par: number; cap: number; weeks: number; still: boolean }[];
 };
 export type HistoryTrade = { key?: string; season: number; week: number; date: string; summary?: string | null;
-  sides: { owner: string; gets: string[]; grade?: HistoryTradeGrade | null }[] };
-export type HistoryRing = { name: string; position: string; count: number; started: number; wins: { season: number; owner: string; started: boolean }[] };
-export type HistoryPick = { pick: string; overall: number; owner: string; player: string; pos: string };
+  sides: { owner: string; gets: string[]; ids?: (string | null)[]; grade?: HistoryTradeGrade | null }[] };
+export type HistoryRing = { name: string; position: string; player_id?: string | null; count: number; started: number; wins: { season: number; owner: string; started: boolean }[] };
+export type HistoryPick = { pick: string; overall: number; owner: string; player: string; pos: string; player_id?: string | null };
 export type LeagueHistory = {
   league: string; first_season: number; seasons: number[]; me: string;
   owners: Record<string, { team_name: string | null; team_abbr: string | null }>;
