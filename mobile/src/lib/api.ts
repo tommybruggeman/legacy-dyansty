@@ -1105,7 +1105,8 @@ export type HistoryTradeGrade = {
   owner: string; wins: number; grade: string; par: number; cap: number; proj: number; fair_share: number | null; settling: boolean;
   pieces: { name: string; par: number; cap: number; weeks: number; still: boolean }[];
 };
-export type HistoryTrade = { key?: string; season: number; week: number; date: string; sides: { owner: string; gets: string[]; grade?: HistoryTradeGrade | null }[] };
+export type HistoryTrade = { key?: string; season: number; week: number; date: string; summary?: string | null;
+  sides: { owner: string; gets: string[]; grade?: HistoryTradeGrade | null }[] };
 export type HistoryRing = { name: string; position: string; count: number; started: number; wins: { season: number; owner: string; started: boolean }[] };
 export type HistoryPick = { pick: string; overall: number; owner: string; player: string; pos: string };
 export type LeagueHistory = {

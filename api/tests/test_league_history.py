@@ -44,3 +44,18 @@ class LeagueHistoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_trade_summary_names_the_deciding_piece():
+    from api.league_history import trade_summary
+    g = lambda wins, pieces: {"wins": wins, "settling": False, "pieces": pieces}
+    t = {"sides": [
+        {"owner": "Chase X", "grade": g(-1.2, [{"name": "Michael Pittman Jr.", "par": 25, "cap": 6}])},
+        {"owner": "Nick Y", "grade": g(1.2, [{"name": "James Cook III", "par": 170, "cap": 18}])},
+    ]}
+    s = trade_summary(t)
+    assert s.startswith("Nick is ahead by 1.2 wins, mostly from James Cook III, worth 152 points")
+    assert "Chase's best return, Michael Pittman Jr., is at 19 points." in s
+    t["sides"][0]["grade"]["wins"] = t["sides"][1]["grade"]["wins"] = 0.0
+    assert trade_summary(t).startswith("Even.")
+    assert trade_summary({"sides": [{"owner": "A", "gets": []}]}) is None

@@ -144,9 +144,6 @@ with tabs[4]:
                     f"<div class='ld-sub'>{e(r['detail'])}</div></div><b>{e(r['value'])}</b></div>", unsafe_allow_html=True)
 
 with tabs[5]:
-    st.caption("Trade grades = wins added: started points above a replacement starter for the team that got each piece, picks "
-               "followed to the player drafted, salary and cap sent counted at the league's going rate, re-graded every week. "
-               "Fair at the time = what each side's pieces had produced in the 8 weeks before the trade.")
     kind = st.radio("Show", ["Trades", "Drafts"], horizontal=True, label_visibility="collapsed")
     years = h["seasons"] if kind == "Trades" else [y for y in h["seasons"] if h["drafts"].get(str(y))]
     if years:
@@ -162,13 +159,9 @@ with tabs[5]:
                     g = side.get("grade")
                     head = f"**{e(side['owner'])} gets**" + (f" · **{g['grade']}** ({g['wins']:+.1f} wins{', still settling' if g.get('settling') else ''})" if g else "")
                     col.markdown(head + "  \n" + "  \n".join(e(x) for x in side["gets"]))
-                    if g and g.get("pieces"):
-                        with col.expander("How it graded"):
-                            for p in g["pieces"]:
-                                st.write(f"{p['name']}: {p['par']:+.0f} pts" + (f", cap -{p['cap']:.0f}" if p["cap"] else "") + (", still here" if p["still"] else ""))
-                fair = [s_.get("grade", {}) or {} for s_ in t["sides"]]
-                if all(f.get("fair_share") is not None for f in fair):
-                    st.caption("Fair at the time: " + " · ".join(f"{s_['owner'].split(' ')[0]} {round(f['fair_share'] * 100)}%" for s_, f in zip(t["sides"], fair)))
+                if t.get("summary"):
+                    with st.expander("Why this grade"):
+                        st.write(t["summary"])
                 st.divider()
         else:
             st.dataframe([{"Pick": p["pick"], "Player": p["player"], "Pos": p["pos"], "Owner": p["owner"]} for p in h["drafts"][str(y)]],

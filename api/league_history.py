@@ -237,6 +237,7 @@ def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterab
         if g:
             for side in t["sides"]:
                 side["grade"] = next((x for x in g["sides"] if x["owner"] == side["owner"]), None)
+            t["summary"] = trade_summary(t)
     owners = {fix(t.get("owner_name")): dict(team_name=t.get("team_name"), team_abbr=t.get("team_abbr")) for t in teams if t.get("owner_name")}
     records = _records(games, tables, names) + _more_records(games, tables, alltime, lineups, events, trades, fix)
     records = sorted(records, key=lambda r: GROUP_ORDER.index(_group(r["label"])))
@@ -245,6 +246,53 @@ def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterab
     return dict(league=league, first_season=seasons[0], seasons=list(reversed(seasons)), me=me, owners=owners, champions=champions,
                 alltime=alltime, tables={str(k): v for k, v in tables.items()}, h2h=dict(h2h), records=records,
                 rings=ring_list, trades=trades, drafts=drafts)
+
+
+def _first(name: Any) -> str:
+    return str(name or "").split(" ")[0]
+
+
+def _best_piece(grade: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    pieces = [p for p in grade.get("pieces") or [] if p.get("name")]
+    return max(pieces, key=lambda p: _f(p.get("par")) - _f(p.get("cap")), default=None)
+
+
+def _val(p: Mapping[str, Any]) -> float:
+    return _f(p.get("par")) - _f(p.get("cap"))
+
+
+def _piece(p: Mapping[str, Any]) -> str:
+    name = str(p.get("name") or "")
+    return f"the {name.removesuffix(' cap')} of cap space" if name.startswith("$") else name
+
+
+def trade_summary(t: Mapping[str, Any]) -> str | None:
+    """One or two plain sentences on who is ahead and which piece decided it, written from the grade numbers (no AI).
+    Points are started points above a replacement starter, after salary."""
+    graded = [s for s in t.get("sides") or [] if s.get("grade")]
+    if len(graded) < 2:
+        return None
+    graded.sort(key=lambda s: -_f(s["grade"].get("wins")))
+    top, low = graded[0], graded[-1]
+    gap = _f(top["grade"].get("wins"))
+    early = any(s["grade"].get("settling") for s in graded)
+    yet = " yet" if early else ""
+    tb, lb = _best_piece(top["grade"]), _best_piece(low["grade"])
+    if gap < 0.15:
+        good = [(s, p) for s in graded if (p := _best_piece(s["grade"])) and _val(p) >= 5]
+        if not good:
+            return f"Even{' so far' if early else ''}: neither side has gotten much over a replacement starter{yet}."
+        bits = " and ".join(f"{_piece(p)} has given {_first(s['owner'])} {round(_val(p))} points" for s, p in good)
+        return f"Even{' so far' if early else ''}. {bits[0].upper() + bits[1:]} over a replacement starter, about the same either way."
+    lead = f"{_first(top['owner'])} is ahead{' so far' if early else ''} by {gap:.1f} wins"
+    if not (tb and _val(tb) > 0) and not (lb and _val(lb) >= 5):
+        return lead + f", because nothing {_first(low['owner'])} got back has beaten a replacement starter{yet}."
+    if tb and _val(tb) > 0:
+        lead += f", mostly from {_piece(tb)}, worth {round(_val(tb))} points over a replacement starter after salary"
+    lead += "."
+    if lb and _val(lb) >= 5:
+        return lead + f" {_first(low['owner'])}'s best return, {_piece(lb)}, is at {round(_val(lb))} points."
+    return lead + f" Nothing {_first(low['owner'])} got back has beaten a replacement starter{yet}."
 
 
 def _grades(events: list[Mapping[str, Any]], lineups: list[Mapping[str, Any]], matchups: list[Mapping[str, Any]],
