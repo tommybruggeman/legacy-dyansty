@@ -1,0 +1,55 @@
+name: TestFlight direct upload
+
+# Same build as Ship app's GitHub Mac build, but uploads the .ipa to App Store Connect with our own API key
+# instead of waiting in the EAS submit queue. Branch-only.
+on:
+  push:
+    branches: [claude/asc-upload]
+    paths: [.github/workflows/asc-upload.yml]
+
+jobs:
+  ios-github:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - name: Use the newest Xcode on the runner
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+      - name: Build on this Mac
+        run: npx -y eas-cli@latest build -p ios --profile production --local --non-interactive --output "$RUNNER_TEMP/legacy.ipa"
+      # Build 112 (App Store 1.0.0) shipped without its runtime fingerprint (it reports "file:fingerprint"),
+      # so no phone update can ever reach it. Never submit a build like that again: the expected runtime
+      # is computed from the same checkout, and the .ipa must carry exactly that fingerprint.
+      - name: Check the build can receive phone updates
+        run: |
+          expected=$(npx expo-updates fingerprint:generate --platform ios | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).hash))')
+          dir="$RUNNER_TEMP/ipa" && rm -rf "$dir" && mkdir -p "$dir" && unzip -q "$RUNNER_TEMP/legacy.ipa" -d "$dir"
+          file=$(find "$dir/Payload" -path '*EXUpdates.bundle/fingerprint' | head -1)
+          got=$([ -n "$file" ] && cat "$file" || echo "missing")
+          echo "expected runtime: $expected"
+          echo "build's runtime:  $got"
+          if ! printf '%s' "$got" | grep -q "$expected"; then
+            echo "::error::This build's runtime ($got) isn't $expected, so phone updates would never reach it. Not submitting."
+            exit 1
+          fi
+      - name: Upload straight to App Store Connect (skips the EAS submit queue)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%b' "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          xcrun altool --upload-app -f "$RUNNER_TEMP/legacy.ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | grep -vi "issuer\|apikey" | tail -20
