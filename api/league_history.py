@@ -11,6 +11,7 @@ build() is pure (rows in, view out) so the app endpoint and the website page sha
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import date, timedelta
 from typing import Any, Iterable, Mapping
 
 PLACE_ORDER = "QBRBWRTEK"
@@ -348,6 +349,22 @@ def _grades(events: list[Mapping[str, Any]], lineups: list[Mapping[str, Any]], m
     return {g["key"]: g for g in graded}
 
 
+def _season_opener(season: int) -> date:
+    """NFL opener: the Thursday after Labor Day (first Monday of September)."""
+    first = date(season, 9, 1)
+    labor_day = first + timedelta(days=(0 - first.weekday()) % 7)
+    return labor_day + timedelta(days=3)
+
+
+def _preseason(e: Mapping[str, Any]) -> bool:
+    """A pickup before the season's first game is the preseason FA auction, not a waiver bid."""
+    when = str(e.get("occurred_at") or "")[:10]
+    try:
+        return date.fromisoformat(when) < _season_opener(int(e.get("season")))
+    except (TypeError, ValueError):
+        return False
+
+
 def _more_records(games, tables, alltime, lineups, events, trades, fix) -> list[dict[str, Any]]:
     """The rest of the record book: more single-week marks, season bests and worsts, streaks, careers and moves."""
     out: list[dict[str, Any]] = []
@@ -425,7 +442,7 @@ def _more_records(games, tables, alltime, lineups, events, trades, fix) -> list[
             w, who, t = max(graded, key=lambda x: x[0])
             out.append(dict(label="Best trade (wins added)", name=who, value=f"+{w:.1f}", detail=f"{t['date']}: got " + ", ".join(
                 next(s for s in t["sides"] if s["owner"] == who)["gets"][:3])))
-    bids = [e for e in events if e.get("kind") == "waiver" and e.get("faab_bid")]
+    bids = [e for e in events if e.get("kind") == "waiver" and e.get("faab_bid") and not _preseason(e)]
     if bids:
         b = max(bids, key=lambda e: _f(e["faab_bid"]))
         out.append(dict(label="Highest FAAB bid", name=fix(b.get("owner_name")), value=f"${_f(b['faab_bid']):g}", detail=f"{b.get('player_name')}, {b.get('season')} wk {b.get('week')}"))
