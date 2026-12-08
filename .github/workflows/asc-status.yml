@@ -1,0 +1,37 @@
+name: TestFlight build status
+
+# Prints the newest TestFlight builds and their processing state from App Store Connect, plus the
+# latest EAS submissions. Build numbers and states only (public logs).
+on:
+  push:
+    branches: [claude/asc-status]
+    paths: [.github/workflows/asc-status.yml]
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: pip install -q pyjwt cryptography requests
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        shell: python
+        run: |
+          import os, time, jwt, requests
+          tok = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": int(time.time()), "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"},
+                           os.environ["ASC_KEY_P8"].replace("\\n", "\n"), algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+          r = requests.get("https://api.appstoreconnect.apple.com/v1/builds",
+                           params={"filter[app]": "6827836037", "sort": "-uploadedDate", "limit": 5,
+                                   "fields[builds]": "version,processingState,uploadedDate,expired,usesNonExemptEncryption"},
+                           headers={"Authorization": f"Bearer {tok}"}, timeout=30)
+          print("status", r.status_code)
+          for b in r.json().get("data", []):
+              a = b["attributes"]
+              print(a.get("version"), a.get("processingState"), a.get("uploadedDate"), "expired" if a.get("expired") else "", "encryption:", a.get("usesNonExemptEncryption"))
+      - env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP" && echo '{"name":"x"}' > package.json
+          npx -y eas-cli@latest submission:list --platform ios --limit 3 --non-interactive 2>&1 | grep -viE "token|key" | tail -30 || true
