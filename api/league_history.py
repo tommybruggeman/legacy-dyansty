@@ -263,12 +263,35 @@ def _val(p: Mapping[str, Any]) -> float:
 
 def _piece(p: Mapping[str, Any]) -> str:
     name = str(p.get("name") or "")
-    return f"the {name.removesuffix(' cap')} of cap space" if name.startswith("$") else name
+    if name.startswith("$"):
+        return f"the {name.removesuffix(' cap')} of cap space"
+    if " → " in name:  # "2025 round 3 pick → Isaiah Likely"
+        pick, player = name.split(" → ", 1)
+        year, _, rnd = pick.split(" ")[:3]
+        return f"{player} (the {year} {_ordinal(int(rnd))}-rounder)" if rnd.isdigit() else player
+    return name.replace(" (not drafted yet)", ", not used yet")
+
+
+def _ordinal(n: int) -> str:
+    return {1: "1st", 2: "2nd", 3: "3rd"}.get(n, f"{n}th")
+
+
+def _impact(p: Mapping[str, Any]) -> str:
+    """How much a piece helped, in words. Points are started points above a replacement starter, after salary."""
+    v, cap = _val(p), str(p.get("name") or "").startswith("$")
+    if cap:
+        return "made the difference" if v >= 25 else "helped a little"
+    if v >= 100:
+        return "has been a weekly difference-maker"
+    if v >= 40:
+        return "has been a solid starter"
+    if v >= 15:
+        return "has chipped in"
+    return "has barely moved the needle"
 
 
 def trade_summary(t: Mapping[str, Any]) -> str | None:
-    """One or two plain sentences on who is ahead and which piece decided it, written from the grade numbers (no AI).
-    Points are started points above a replacement starter, after salary."""
+    """One or two plain sentences on who is ahead and why, written from the grade numbers by template (no AI)."""
     graded = [s for s in t.get("sides") or [] if s.get("grade")]
     if len(graded) < 2:
         return None
@@ -276,23 +299,37 @@ def trade_summary(t: Mapping[str, Any]) -> str | None:
     top, low = graded[0], graded[-1]
     gap = _f(top["grade"].get("wins"))
     early = any(s["grade"].get("settling") for s in graded)
-    yet = " yet" if early else ""
+    T, L = _first(top["owner"]), _first(low["owner"])
     tb, lb = _best_piece(top["grade"]), _best_piece(low["grade"])
     if gap < 0.15:
-        good = [(s, p) for s in graded if (p := _best_piece(s["grade"])) and _val(p) >= 5]
-        if not good:
-            return f"Even{' so far' if early else ''}: neither side has gotten much over a replacement starter{yet}."
-        bits = " and ".join(f"{_piece(p)} has given {_first(s['owner'])} {round(_val(p))} points" for s, p in good)
-        return f"Even{' so far' if early else ''}. {bits[0].upper() + bits[1:]} over a replacement starter, about the same either way."
-    lead = f"{_first(top['owner'])} is ahead{' so far' if early else ''} by {gap:.1f} wins"
-    if not (tb and _val(tb) > 0) and not (lb and _val(lb) >= 5):
-        return lead + f", because nothing {_first(low['owner'])} got back has beaten a replacement starter{yet}."
-    if tb and _val(tb) > 0:
-        lead += f", mostly from {_piece(tb)}, worth {round(_val(tb))} points over a replacement starter after salary"
-    lead += "."
-    if lb and _val(lb) >= 5:
-        return lead + f" {_first(low['owner'])}'s best return, {_piece(lb)}, is at {round(_val(lb))} points."
-    return lead + f" Nothing {_first(low['owner'])} got back has beaten a replacement starter{yet}."
+        good = [(s, p) for s in graded if (p := _best_piece(s["grade"])) and _val(p) >= 15]
+        if len(good) >= 2:
+            (s1, p1), (s2, p2) = good[:2]
+            return (f"Pretty even{' so far' if early else ''}. {_cap(_piece(p1))} has helped {_first(s1['owner'])} about as much as "
+                    f"{_piece(p2)} has helped {_first(s2['owner'])}.")
+        if good:
+            (s1, p1), = good
+            return f"Pretty even{' so far' if early else ''}. {_cap(_piece(p1))} {_impact(p1)} for {_first(s1['owner'])}, but it hasn't added up to much of an edge."
+        return "A wash so far. Neither side has gotten much out of it yet." if early else "A wash. Neither side got much out of it."
+    verdict = (f"{T} won this one big" if gap >= 1.0 else f"{T} won this one" if gap >= 0.6 else f"{T} has the better end of this")
+    if early:
+        verdict = (f"{T} is winning this one big" if gap >= 1.0 else f"{T} is winning this one" if gap >= 0.6
+                   else f"{T} has the better end of this so far")
+    yet = " yet" if early else ""
+    if not (tb and _val(tb) >= 15) and not (lb and _val(lb) > 0):
+        return f"{verdict}, mostly because nothing {L} got back has really helped{yet}."
+    first = (f"{verdict}, thanks to a few useful starts from {_piece(tb)}." if _val(tb) < 40 else f"{verdict}, thanks to {_piece(tb)}, who {_impact(tb)}.") if not _piece(tb).startswith("the $") else f"{verdict}: {_piece(tb)} {_impact(tb)}." if tb and _val(tb) >= 15 else f"{verdict}."
+    if lb and _val(lb) >= 15:
+        second = f" {_cap(_piece(lb))} {_impact(lb)} for {L}, but not enough to close the gap."
+    elif lb and _val(lb) > 0:
+        second = f" {L}'s best piece, {_piece(lb)}, has barely moved the needle."
+    else:
+        second = f" Nothing {L} got back has really helped{yet}."
+    return first + second
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _grades(events: list[Mapping[str, Any]], lineups: list[Mapping[str, Any]], matchups: list[Mapping[str, Any]],

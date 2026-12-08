@@ -54,8 +54,8 @@ def test_trade_summary_names_the_deciding_piece():
         {"owner": "Nick Y", "grade": g(1.2, [{"name": "James Cook III", "par": 170, "cap": 18}])},
     ]}
     s = trade_summary(t)
-    assert s.startswith("Nick is ahead by 1.2 wins, mostly from James Cook III, worth 152 points")
-    assert "Chase's best return, Michael Pittman Jr., is at 19 points." in s
+    assert s == ("Nick won this one big, thanks to James Cook III, who has been a weekly difference-maker. "
+                 "Michael Pittman Jr. has chipped in for Chase, but not enough to close the gap.")
     t["sides"][0]["grade"]["wins"] = t["sides"][1]["grade"]["wins"] = 0.0
-    assert trade_summary(t).startswith("Even.")
+    assert trade_summary(t).startswith("Pretty even.")
     assert trade_summary({"sides": [{"owner": "A", "gets": []}]}) is None
