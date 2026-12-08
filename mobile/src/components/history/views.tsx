@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useSwipeClose } from '../SwipeSheet';
 
 import { Pressable } from '../Pressable';
 import { Card, Note, Pos, Segmented, Tile, Tiles, firstName, ordinal } from '../ui';
@@ -353,10 +356,7 @@ export function MovesView({ h }: { h: LeagueHistory }) {
       <YearChips years={years} value={y} onChange={setYear} />
       {kind === 'Trades' ? (
         trades.length ? (
-          <>
-            {trades.map((t) => <TradeCard key={t.key ?? t.date + t.sides.map((s) => s.owner).join()} t={t} />)}
-            <Note>Grades are wins added: points each piece scored as a starter above a replacement starter, picks followed to the player drafted, and salary and cap sent counted at the league's going rate. They update every week. Tap a trade for details.</Note>
-          </>
+          trades.map((t) => <TradeCard key={t.key ?? t.date + t.sides.map((s) => s.owner).join()} t={t} />)
         ) : (
           <Note>No trades in {y}.</Note>
         )
@@ -380,43 +380,103 @@ export function MovesView({ h }: { h: LeagueHistory }) {
   );
 }
 
-// One trade: what each side got, its lifetime grade (wins added, re-graded every week) and, on tap, where it came from.
+// One trade, short: owners, grade badges and the first two pieces each side got. Tap for the full breakdown.
 function TradeCard({ t }: { t: HistoryTrade }) {
   const [open, setOpen] = useState(false);
-  const graded = t.sides.some((s) => s.grade);
-  const fair = t.sides.every((s) => s.grade?.fair_share != null) ? t.sides.map((s) => `${firstName(s.owner)} ${Math.round((s.grade!.fair_share ?? 0) * 100)}%`).join(' · ') : null;
   return (
-    <Pressable onPress={() => graded && setOpen(!open)} style={styles.trade}>
-      <Text style={styles.tradeWhen}>{t.week ? `Week ${t.week}` : 'Offseason'} · {t.date}</Text>
-      <View style={styles.tradeSides}>
-        {t.sides.map((s, i) => (
-          <View key={s.owner} style={[styles.side, i > 0 && styles.sideLine]}>
-            <View style={styles.sideHead}>
-              <Text style={[styles.sideOwner, styles.flex]} numberOfLines={1}>{firstName(s.owner)} gets</Text>
-              {s.grade ? (
-                <Text style={[styles.gradeBadge, { backgroundColor: gradeColor(s.grade.grade) }]}>{s.grade.grade}</Text>
-              ) : null}
+    <>
+      <Pressable onPress={() => setOpen(true)} style={styles.trade}>
+        <View style={styles.tradeTop}>
+          <Text style={styles.tradeWhen}>{when(t)}</Text>
+          <Text style={styles.tradeOpen}>›</Text>
+        </View>
+        <View style={styles.tradeSides}>
+          {t.sides.map((s, i) => (
+            <View key={s.owner} style={[styles.side, i > 0 && styles.sideLine]}>
+              <View style={styles.sideHead}>
+                <Text style={[styles.sideOwner, styles.flex]} numberOfLines={1}>{firstName(s.owner)}</Text>
+                {s.grade ? <Text style={[styles.gradeBadge, { backgroundColor: gradeColor(s.grade.grade) }]}>{s.grade.grade}</Text> : null}
+              </View>
+              {s.gets.slice(0, 2).map((g) => (
+                <Text key={g} style={styles.sideItem} numberOfLines={1}>{g}</Text>
+              ))}
+              {s.gets.length > 2 ? <Text style={styles.sideMore}>+{s.gets.length - 2} more</Text> : null}
             </View>
-            {s.gets.map((g) => (
-              <Text key={g} style={styles.sideItem}>{g}</Text>
-            ))}
-            {s.grade ? (
-              <Text style={styles.gradeLine}>{s.grade.wins >= 0 ? '+' : ''}{s.grade.wins.toFixed(1)} wins{s.grade.settling ? ' · still settling' : ''}</Text>
-            ) : null}
-            {open && s.grade ? (
-              <View style={styles.pieces}>
-                {s.grade.pieces.map((p) => (
-                  <Text key={p.name} style={styles.piece}>
-                    {p.name}: {p.par >= 0 ? '+' : ''}{Math.round(p.par)} pts{p.cap ? ` · cap −${Math.round(p.cap)}` : ''}{p.still ? ' · still here' : ''}
-                  </Text>
+          ))}
+        </View>
+      </Pressable>
+      <TradeSheet t={t} open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function when(t: HistoryTrade) {
+  const [y, m, d] = t.date.split('-').map(Number);
+  return `${MONTHS[(m || 1) - 1]} ${d}, ${y} · ${t.week ? `Week ${t.week}` : 'Offseason'}`;
+}
+
+// The full trade: each side's grade, wins added and every piece (points above a replacement starter, cap cost), then
+// the fair-at-the-time split. Nothing here costs anything: it's all worked out on the server from our own data.
+function TradeSheet({ t, open, onClose }: { t: HistoryTrade; open: boolean; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const swipe = useSwipeClose(open, onClose);
+  const fair = t.sides.every((s) => s.grade?.fair_share != null) ? t.sides : null;
+  return (
+    <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}>
+      <Pressable style={styles.shade} onPress={onClose} />
+      <Animated.View {...swipe.handlers} style={[styles.sheet, { paddingBottom: insets.bottom + 12 }, swipe.style]}>
+        <View style={styles.grab} />
+        <Text style={styles.sheetTitle}>Trade</Text>
+        <Text style={styles.sheetSub}>{when(t)}</Text>
+        <ScrollView {...swipe.scroll}>
+          {t.sides.map((s) => (
+            <View key={s.owner} style={styles.sheetSide}>
+              <View style={styles.sheetSideHead}>
+                <View style={styles.flex}>
+                  <Text style={styles.sheetOwner}>{s.owner}</Text>
+                  {s.grade ? (
+                    <Text style={styles.sheetWins}>
+                      {s.grade.wins >= 0 ? '+' : ''}{s.grade.wins.toFixed(1)} wins added{s.grade.settling ? ' · still settling' : ''}
+                    </Text>
+                  ) : null}
+                </View>
+                {s.grade ? <Text style={[styles.gradeBig, { backgroundColor: gradeColor(s.grade.grade) }]}>{s.grade.grade}</Text> : null}
+              </View>
+              {(s.grade?.pieces.length ? s.grade.pieces : s.gets.map((g) => ({ name: g, par: 0, cap: 0, weeks: 0, still: false }))).map((p) => (
+                <View key={p.name} style={styles.pieceRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.pieceName}>{p.name}</Text>
+                    <Text style={styles.pieceSub}>
+                      {[p.weeks ? `${p.weeks} weeks on roster` : null, p.cap ? `cap −${Math.round(p.cap)}` : null, p.still ? 'still on the roster' : null].filter(Boolean).join(' · ') || ' '}
+                    </Text>
+                  </View>
+                  {s.grade ? <Text style={[styles.piecePts, { color: p.par > 0 ? colors.live : p.par < 0 ? colors.danger : colors.muted }]}>{p.par > 0 ? '+' : ''}{Math.round(p.par)} pts</Text> : null}
+                </View>
+              ))}
+            </View>
+          ))}
+          {fair ? (
+            <View style={styles.fairBox}>
+              <Text style={styles.fairHead}>FAIR AT THE TIME</Text>
+              <View style={styles.fairBar}>
+                {fair.map((s, i) => (
+                  <View key={s.owner} style={{ flex: Math.max(0.04, s.grade!.fair_share ?? 0), backgroundColor: i === 0 ? colors.gold : colors.green }} />
                 ))}
               </View>
-            ) : null}
-          </View>
-        ))}
-      </View>
-      {fair ? <Text style={styles.fair}>Fair at the time: {fair}{graded && !open ? '  ·  Tap for details' : ''}</Text> : null}
-    </Pressable>
+              <View style={styles.fairNames}>
+                {fair.map((s) => (
+                  <Text key={s.owner} style={styles.fairName}>{firstName(s.owner)} {Math.round((s.grade!.fair_share ?? 0) * 100)}%</Text>
+                ))}
+              </View>
+            </View>
+          ) : null}
+          <Text style={styles.howText}>
+            Points are scored as a starter above a replacement starter. Picks count as the player drafted with them. Salary and cap sent are counted at the league's going rate. Grades update every week until every piece is gone.
+          </Text>
+        </ScrollView>
+      </Animated.View>
+    </Modal>
   );
 }
 
@@ -513,10 +573,30 @@ const styles = StyleSheet.create({
   sideOwner: { color: colors.gold, fontSize: 13, fontWeight: '800' },
   sideHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
   gradeBadge: { color: colors.bg, fontSize: 12, fontWeight: '900', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: 'hidden' },
-  gradeLine: { color: colors.muted, fontSize: 11, marginTop: 6, fontWeight: '700' },
-  pieces: { marginTop: 6, gap: 3 },
-  piece: { color: colors.muted, fontSize: 11 },
-  fair: { color: colors.muted, fontSize: 11, marginTop: 10, textAlign: 'center' },
+  tradeTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  tradeOpen: { color: colors.gold, fontSize: 18, fontWeight: '700', marginLeft: 'auto' },
+  sideMore: { color: colors.muted, fontSize: 11, marginTop: 3 },
+  shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', backgroundColor: '#0C2419', paddingHorizontal: 16, paddingTop: 10,
+    borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderColor: colors.line },
+  grab: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: colors.line, marginBottom: 10 },
+  sheetTitle: { color: colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  sheetSub: { color: colors.muted, fontSize: 12, textAlign: 'center', marginTop: 2, marginBottom: 12 },
+  sheetSide: { backgroundColor: colors.row, borderWidth: 1, borderColor: colors.line, borderRadius: 16, padding: 12, marginBottom: 10 },
+  sheetSideHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  sheetOwner: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  sheetWins: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  gradeBig: { color: colors.bg, fontSize: 20, fontWeight: '900', minWidth: 46, textAlign: 'center', paddingVertical: 6, borderRadius: 12, overflow: 'hidden' },
+  pieceRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.card, gap: 10 },
+  pieceName: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  pieceSub: { color: colors.muted, fontSize: 11, marginTop: 1 },
+  piecePts: { fontSize: 16, fontWeight: '800', minWidth: 40, textAlign: 'right' },
+  fairBox: { marginTop: 4, marginBottom: 10 },
+  fairHead: { color: colors.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginBottom: 6 },
+  fairBar: { flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', gap: 2 },
+  fairNames: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 },
+  fairName: { color: colors.muted, fontSize: 12, fontWeight: '700' },
+  howText: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 4, marginBottom: 8 },
   sideItem: { color: colors.text, fontSize: 12, marginTop: 2 },
   pick: { width: 44, color: colors.gold, fontSize: 14, fontWeight: '800' },
 });
