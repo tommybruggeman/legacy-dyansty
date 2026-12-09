@@ -117,7 +117,7 @@ def player_info(client: Any, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         try:
             rows = (
                 client.table("nfl_players")
-                .select("sleeper_id,full_name,position,team,age,injury_status,injury_body_part")
+                .select("sleeper_id,full_name,position,team,age,injury_status,injury_body_part,active,status")
                 .in_("sleeper_id", ids[start:start + 200])
                 .execute()
                 .data
@@ -749,6 +749,8 @@ def player_detail(
         "name": _text((contract or {}).get("player_name")) or _text(meta.get("full_name")) or player_id,
         "pos": _text((contract or {}).get("pos")) or _text(meta.get("position")),
         "nfl_team": _text(meta.get("team")) or "FA",
+        # out of the NFL (retired, or marked inactive with no team): no bids, no injury report, no transfer target
+        "inactive": contract is None and not _text(meta.get("team")) and (meta.get("active") is False or _text(meta.get("status")).lower() in ("inactive", "retired")),
         "age": meta.get("age"),
         "injury": _text(meta.get("injury_status")) or None,
         "injury_detail": _text(meta.get("injury_body_part")) or None,

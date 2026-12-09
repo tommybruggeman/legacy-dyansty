@@ -112,7 +112,57 @@ def _records(games: list[dict[str, Any]], tables: Mapping[int, list[dict[str, An
     return out
 
 
+def player_ids(events: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """Player name -> id from every event that carries both, so names in trades can open the player's page."""
+    out: dict[str, str] = {}
+    for e in events:
+        if e.get("player_id") and e.get("player_name"):
+            out.setdefault(str(e["player_name"]), str(e["player_id"]))
+    return out
+
+
+def apply_draft_results(events: list[Mapping[str, Any]], results: list[Mapping[str, Any]], fix) -> list[Mapping[str, Any]]:
+    """A season the league entered its own rookie draft for (league_draft_results) uses that draft instead of the draft
+    service's copy. Each pick's original owner is worked out from the traded picks: a pick traded away belongs to
+    the team that held it at the draft, so it is matched to one of that team's picks in the round; every other pick
+    was the picker's own."""
+    if not results:
+        return events
+    seasons = {int(r["season"]) for r in results}
+    keep = [e for e in events if not (e.get("kind") == "draft_pick" and int(e.get("season") or 0) in seasons
+                                      and (e.get("details") or {}).get("draft_type") != "auction")]
+    holder: dict[tuple[int, int, str], str] = {}  # (season, round, original owner) -> team holding it at the draft
+    for e in sorted((e for e in events if e.get("kind") == "trade"), key=lambda e: str(e.get("occurred_at") or "")):
+        for p in (e.get("details") or {}).get("picks") or []:
+            m = str(p.get("pick") or "").split(" R")
+            if len(m) == 2 and m[0].isdigit() and m[1].isdigit() and int(m[0]) in seasons:
+                holder[(int(m[0]), int(m[1]), fix(p.get("original_owner")))] = fix(p.get("to"))
+    teams_n = max((int(r["slot"]) for r in results), default=10)
+    added = []
+    for season in seasons:
+        rows = sorted((r for r in results if int(r["season"]) == season), key=lambda r: (int(r["round"]), int(r["slot"])))
+        for rnd in sorted({int(r["round"]) for r in rows}):
+            picks = [dict(r, owner_name=fix(r["owner_name"])) for r in rows if int(r["round"]) == rnd]
+            orig: dict[int, str] = {}
+            for (s_, r_, o), h in holder.items():
+                if s_ != season or r_ != rnd or o == h:
+                    continue
+                free = [p for p in picks if p["owner_name"] == h and int(p["slot"]) not in orig]
+                if free:
+                    orig[int(free[0]["slot"])] = o  # the earliest open slot: a pick bought from a weaker team comes before a team's own
+            for p in picks:
+                slot = int(p["slot"])
+                added.append({"event_id": f"league:draft:{season}:{rnd}:{slot}", "kind": "draft_pick", "season": season, "week": 0,
+                              "occurred_at": f"{season}-08-01", "owner_name": p["owner_name"], "player_id": p.get("player_id"),
+                              "player_name": p.get("player_name"), "position": p.get("position") or "",
+                              "details": {"round": rnd, "slot": slot, "overall": (rnd - 1) * teams_n + slot, "draft_type": "linear",
+                                          "original_owner": orig.get(slot, p["owner_name"]), "source": "league_records"}})
+    return keep + added
+
+
 def _moves(events: Iterable[Mapping[str, Any]], fix) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    events = list(events)
+    ids = player_ids(events)
     trades: dict[str, dict[str, Any]] = {}
     drafts: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for e in events:
@@ -122,18 +172,24 @@ def _moves(events: Iterable[Mapping[str, Any]], fix) -> tuple[list[dict[str, Any
             if key in trades:
                 continue
             sides: dict[str, list[str]] = defaultdict(list)
+            side_ids: dict[str, list[str | None]] = defaultdict(list)
             for p in det.get("players") or []:
                 sides[fix(p.get("to"))].append(f"{p.get('player')} ({p.get('position')})")
+                side_ids[fix(p.get("to"))].append(ids.get(str(p.get("player"))))
             for p in det.get("picks") or []:
                 sides[fix(p.get("to"))].append(f"{str(p.get('pick') or '').replace(' R', ' round ')} pick")
+                side_ids[fix(p.get("to"))].append(None)
             for f in det.get("faab") or []:
                 if isinstance(f, dict) and f.get("to"):
                     sides[fix(f["to"])].append(str(f.get("amount")))
+                    side_ids[fix(f["to"])].append(None)
             if sides:
-                trades[key] = dict(key=key, season=e.get("season"), week=e.get("week") or 0, date=key[:10], sides=[dict(owner=o, gets=g) for o, g in sides.items()])
+                trades[key] = dict(key=key, season=e.get("season"), week=e.get("week") or 0, date=key[:10],
+                                   sides=[dict(owner=o, gets=g, ids=side_ids[o]) for o, g in sides.items()])
         elif e.get("kind") == "draft_pick" and det.get("draft_type") != "auction" and det.get("round"):
             drafts[str(e.get("season"))].append(dict(pick=f"{det['round']}.{int(det.get('slot') or 0):02d}", overall=int(det.get("overall") or 0),
-                                                     owner=fix(e.get("owner_name")), player=e.get("player_name"), pos=e.get("position") or ""))
+                                                     owner=fix(e.get("owner_name")), player=e.get("player_name"), pos=e.get("position") or "",
+                                                     player_id=str(e["player_id"]) if e.get("player_id") else None))
     for v in drafts.values():
         v.sort(key=lambda x: x["overall"])
     return sorted(trades.values(), key=lambda t: t["date"], reverse=True), dict(drafts)
@@ -141,12 +197,13 @@ def _moves(events: Iterable[Mapping[str, Any]], fix) -> tuple[list[dict[str, Any
 
 def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, Any]], events: Iterable[Mapping[str, Any]],
           teams: Iterable[Mapping[str, Any]], me: str | None, lineups: Iterable[Mapping[str, Any]] = (),
-          salaries: Mapping[tuple[str, int], float] | None = None, cap_per_team: float = 225.0) -> dict[str, Any]:
+          salaries: Mapping[tuple[str, int], float] | None = None, cap_per_team: float = 225.0,
+          draft_results: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
     teams = list(teams)
-    events = list(events)
+    fix = name_fixer(teams)
+    events = apply_draft_results(list(events), list(draft_results), fix)
     matchups = list(matchups)
     lineups = list(lineups)
-    fix = name_fixer(teams)
     rows: dict[tuple[int, int, str], dict[str, Any]] = {}
     for m in matchups:
         if m.get("points") is None:
@@ -226,7 +283,8 @@ def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterab
     for c in champions:
         for p in c.get("roster") or []:
             key = str(p.get("player_id") or p.get("name"))
-            ring = rings.setdefault(key, dict(name=p.get("name"), position=p.get("position") or "", count=0, started=0, wins=[]))
+            ring = rings.setdefault(key, dict(name=p.get("name"), position=p.get("position") or "", count=0, started=0, wins=[],
+                                              player_id=str(p["player_id"]) if p.get("player_id") else None))
             ring["count"] += 1; ring["started"] += bool(p.get("started"))
             ring["wins"].append(dict(season=c["season"], owner=c["champion"], started=bool(p.get("started"))))
     ring_list = sorted(rings.values(), key=lambda r: (-r["count"], -r["started"], r["name"] or ""))
@@ -387,7 +445,8 @@ def _more_records(games, tables, alltime, lineups, events, trades, fix) -> list[
         pts, p, row = best_player
         name = next((e.get("player_name") for e in events if str(e.get("player_id")) == str(p.get("id")) and e.get("player_name")), None)
         out.append(dict(label="Best single-player week", name=fix(row.get("owner_name")), value=f"{pts:.1f}",
-                        detail=f"{name or 'player ' + str(p.get('id'))} ({p.get('pos') or '?'}), {row['season']} wk {row['week']}"))
+                        detail=f"{name or 'player ' + str(p.get('id'))} ({p.get('pos') or '?'}), {row['season']} wk {row['week']}",
+                        player_id=str(p["id"]) if p.get("id") else None))
     # streaks: losing, and straight top-5 weeks
     names = sorted({m["owner_name"] for m in games})
     def longest(test):
@@ -484,7 +543,12 @@ def load(client: Any, league_id: str, league_name: str, teams: list[Mapping[str,
                       kind=["trade", "draft_pick", "waiver", "drop"])
     lineups = all_rows("league_history_events", "season, week, owner_name, details", kind="lineup")
     try:
+        draft_results = all_rows("league_draft_results", "season, round, slot, owner_name, player_name, player_id, position")
+    except Exception:  # before sql/history-2025-rookie-draft.sql is run
+        draft_results = []
+    try:
         cap = float(((client.table("league_rules").select("salary_cap").eq("league_id", league_id).limit(1).execute().data or [{}])[0].get("salary_cap")) or 225)
     except Exception:
         cap = 225.0
-    return build(league=league_name, matchups=matchups, results=results, events=events, teams=teams, me=me, lineups=lineups, cap_per_team=cap)
+    return build(league=league_name, matchups=matchups, results=results, events=events, teams=teams, me=me, lineups=lineups, cap_per_team=cap,
+                 draft_results=draft_results)
