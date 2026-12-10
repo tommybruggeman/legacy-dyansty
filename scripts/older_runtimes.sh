@@ -9,11 +9,12 @@ for i in $(seq 0 $((count - 1))); do
   label=$(node -p "require('./$list').runtimes[$i].label")
   runtime=$(node -p "require('./$list').runtimes[$i].runtime")
   missing=$(node -p "require('./$list').runtimes[$i].missing_native.join(' ')")
-  echo "== $label (runtime $runtime), lacks: ${missing:-nothing}"
+  plist=$(node -p "(require('./$list').runtimes[$i].missing_info_plist||[]).join(' ')")
+  echo "== $label (runtime $runtime), lacks: ${missing:-nothing} ${plist:+(Info.plist: $plist)}"
 
   # 1. Nothing imports a missing package directly (it would crash on that build); only guarded require() is allowed.
   for pkg in $missing; do
-    if grep -rEl "from ['\"]$pkg['\"]|import ['\"]$pkg['\"]" src; then
+    if grep -rEl "from ['\"]([./]*modules/)?$pkg['\"/]|import ['\"]([./]*modules/)?$pkg['\"/]" src; then
       echo "::error::Files above import $pkg directly, which $label doesn't have. Load it through a guard like src/lib/clipboard.ts."
       exit 1
     fi
@@ -25,8 +26,15 @@ for i in $(seq 0 $((count - 1))); do
   (
     cd "$tmp/m"
     for pkg in $missing; do
-      node -e "const f='package.json',p=require('./'+f);delete p.dependencies[process.argv[1]];require('fs').writeFileSync(f,JSON.stringify(p,null,2))" "$pkg"
-      rm -rf "node_modules/$pkg"
+      if [ -d "modules/$pkg" ]; then
+        rm -rf "modules/$pkg"  # our own native module (mobile/modules/)
+      else
+        node -e "const f='package.json',p=require('./'+f);delete p.dependencies[process.argv[1]];require('fs').writeFileSync(f,JSON.stringify(p,null,2))" "$pkg"
+        rm -rf "node_modules/$pkg"
+      fi
+    done
+    for key in $plist; do
+      node -e "const f='app.json',c=require('./'+f);delete c.expo.ios.infoPlist[process.argv[1]];require('fs').writeFileSync(f,JSON.stringify(c,null,2))" "$key"
     done
     got=$(npx expo-updates fingerprint:generate --platform ios | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).hash))')
     echo "main without those packages: $got"

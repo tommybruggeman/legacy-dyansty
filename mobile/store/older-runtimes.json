@@ -1,6 +1,28 @@
 {
-  "_why": "App Store builds that owners may still be running, whose native code is older than main's. Every over-the-air update is also published to these runtimes (.github/workflows/app-update.yml), so owners get new screens without updating from the App Store. Each entry lists the native packages that build lacks; the app must load those only through a guard (see mobile/src/lib/clipboard.ts). The workflow proves the list is complete: main without those packages must have exactly that runtime. Remove an entry once api/app_version.py MIN_BUILD is above its build.",
+  "_why": "App Store builds that owners may still be running, whose native code is older than main's. Every over-the-air update is also published to these runtimes (.github/workflows/app-update.yml), so owners get new screens without updating from the App Store. Each entry lists the native packages (npm or our own mobile/modules/) and Info.plist keys that build lacks; the app must load those only through a guard (see mobile/src/lib/clipboard.ts). The workflow proves the list is complete: main without those packages must have exactly that runtime. Remove an entry once api/app_version.py MIN_BUILD is above its build.",
   "runtimes": [
-    { "label": "App Store 1.0.1 (build 115)", "build": 115, "runtime": "7e4744fe66206bf300e3e19928c606cf4595a1b9", "missing_native": ["expo-clipboard"] }
+    {
+      "label": "App Store 1.0.2 (build 126) and TestFlight 1.0.3 (build 127)",
+      "build": 127,
+      "runtime": "e0489b1493cb17d56133945a8105c8d191217aed",
+      "missing_native": [
+        "legacy-spotlight"
+      ],
+      "missing_info_plist": [
+        "kMDItemKeywords"
+      ]
+    },
+    {
+      "label": "App Store 1.0.1 (build 115)",
+      "build": 115,
+      "runtime": "7e4744fe66206bf300e3e19928c606cf4595a1b9",
+      "missing_native": [
+        "expo-clipboard",
+        "legacy-spotlight"
+      ],
+      "missing_info_plist": [
+        "kMDItemKeywords"
+      ]
+    }
   ]
 }

@@ -11,9 +11,10 @@
       "bundleIdentifier": "com.tommybruggeman.legacydynasty",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSPhotoLibraryUsageDescription": "Pick a picture for your team, or screenshots to show your assistant GM."
+        "NSPhotoLibraryUsageDescription": "Pick a picture for your team, or screenshots to show your assistant GM.",
+        "kMDItemKeywords": "legacy,dynasty,fantasy,football,fantasy football,fantasyfootball"
       },
-      "buildNumber": "127"
+      "buildNumber": "128"
     },
     "android": {
       "adaptiveIcon": {

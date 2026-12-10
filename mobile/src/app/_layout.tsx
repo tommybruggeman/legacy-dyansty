@@ -10,6 +10,7 @@ import { StoreUpdateGate } from '../components/StoreUpdateGate';
 import { AppLockProvider } from '../lib/appLock';
 import { listenForTaps, registerIfAllowed } from '../lib/push';
 import { SessionProvider, useSession } from '../lib/session';
+import { addToPhoneSearch } from '../lib/spotlight';
 import { installCrashReporter, touchLogger, useScreenTime } from '../lib/telemetry';
 import { colors } from '../lib/theme';
 import { useLiveUpdates } from '../lib/liveUpdates';
@@ -20,6 +21,7 @@ export { ScreenError as ErrorBoundary } from '../components/ScreenState';
 // The native splash is just the background color; the crest animation takes over from it.
 SplashScreen.preventAutoHideAsync().catch(() => {});
 installCrashReporter();
+addToPhoneSearch();
 
 function RootStack() {
   const { session, loading } = useSession();
