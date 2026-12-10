@@ -84,7 +84,7 @@ export default function Settings() {
       <Pressable style={styles.signOut} onPress={() => supabase.auth.signOut()}>
         <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
-      <Text style={styles.version}>Version {Constants.expoConfig?.version ?? ''} ({Constants.expoConfig?.ios?.buildNumber ?? ''}) · {updateLabel()}</Text>
+      <Text style={styles.version}>Version {Constants.nativeAppVersion ?? Constants.expoConfig?.version ?? ''} ({Constants.nativeBuildVersion ?? Constants.expoConfig?.ios?.buildNumber ?? ''}) · {updateLabel()}</Text>
       <FeedbackSheet open={feedback} kind="button" onClose={() => setFeedback(false)} />
     </Screen>
   );

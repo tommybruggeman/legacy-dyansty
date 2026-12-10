@@ -2,13 +2,13 @@ import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
-import * as Clipboard from 'expo-clipboard';
 import ImageCropPicker from 'react-native-image-crop-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Markdown } from '../../components/frontoffice/Markdown';
 import { MoveCard } from '../../components/frontoffice/MoveCard';
 import { ErrorState, Loading } from '../../components/ScreenState';
+import { Clipboard } from '../../lib/clipboard';
 import { usePullDown } from '../../components/PullDown';
 import { Pill, useScrollTopOnTab } from '../../components/ui';
 import { type ChatEvent, type ChatMessage, type Conversation, type FoHeader, type FoMove, type FrontOffice, apiGet, apiSend, apiStream, useApi } from '../../lib/api';
@@ -97,12 +97,14 @@ export default function FrontOfficeScreen() {
   // Checking for an image doesn't read it, so iOS shows no paste banner here. Checked when the GM page opens,
   // when the app comes back (you took the screenshot in Sleeper), and when the clipboard changes while you're here.
   useEffect(() => {
-    const check = () => { Clipboard.hasImageAsync().then(setClipImage).catch(() => setClipImage(false)); };
+    const clipboard = Clipboard;
+    if (!clipboard) return;
+    const check = () => { clipboard.hasImageAsync().then(setClipImage).catch(() => setClipImage(false)); };
     check();
     const app = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
-    const clip = Clipboard.addClipboardListener(({ contentTypes }) => setClipImage(contentTypes.includes(Clipboard.ContentType.IMAGE)));
+    const clip = clipboard.addClipboardListener(({ contentTypes }) => setClipImage(contentTypes.includes(clipboard.ContentType.IMAGE)));
     const focus = navigation.addListener('focus' as never, check);
-    return () => { app.remove(); Clipboard.removeClipboardListener(clip); focus(); };
+    return () => { app.remove(); clipboard.removeClipboardListener(clip); focus(); };
   }, [navigation]);
 
   // Opening a past chat (c=id) or starting a new one (c=new) from the chats list.
@@ -229,7 +231,7 @@ export default function FrontOfficeScreen() {
     setPhotos((p) => [...p, { uri: `data:image/jpeg;base64,${data}`, data }].slice(0, MAX_PHOTOS));
   };
   // Before iOS 16 there's no system Paste button, so this asks iOS for the image (it may ask to allow pasting).
-  const pasteOld = () => Clipboard.getImageAsync(CLIP_JPEG).then(pasted).catch(() => setProblem('Couldn’t paste that screenshot.'));
+  const pasteOld = () => Clipboard?.getImageAsync(CLIP_JPEG).then(pasted).catch(() => setProblem('Couldn’t paste that screenshot.'));
 
   const send = async (input: string, convo: string | null = convoRef.current, shots: Photo[] = []) => {
     const question = input.trim() || (shots.length ? PHOTO_QUESTION : '');
@@ -431,7 +433,7 @@ export default function FrontOfficeScreen() {
         </ScrollView>
       ) : null}
 
-      {clipImage && data.ai_ready && !thinking && photos.length < MAX_PHOTOS ? (
+      {Clipboard && clipImage && data.ai_ready && !thinking && photos.length < MAX_PHOTOS ? (
         <View style={styles.pasteRow}>
           {Clipboard.isPasteButtonAvailable ? (
             // Apple's own Paste button: pastes without the "Allow Paste?" question.

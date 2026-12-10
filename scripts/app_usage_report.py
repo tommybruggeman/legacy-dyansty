@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from supabase import create_client
@@ -48,7 +48,7 @@ def main() -> int:
     since = (datetime.now(timezone.utc) - timedelta(days=args.days)).isoformat()
 
     try:
-        views = _all(client.table("app_screen_views").select("user_id,screen,seconds,viewed_at,source").gte("viewed_at", since).order("id"))
+        views = _all(client.table("app_screen_views").select("user_id,screen,seconds,viewed_at,source,build").gte("viewed_at", since).order("id"))
     except Exception as exc:
         print(f"[usage] can't read app_screen_views yet ({type(exc).__name__}). Has the App Store SQL been run?")
         return 1
@@ -95,6 +95,18 @@ def main() -> int:
     print(f"{'owner':8} {'time':>9} {'opens':>6} {'days':>5} {'app':>5} {'web':>5}")
     for i, (_, u) in enumerate(sorted(by_user.items(), key=lambda kv: -kv[1]["secs"]), 1):
         print(f"Owner {i:<2} {minutes(u['secs']):>9} {u['opens']:>6} {len(u['days']):>5} {u['app']:>5} {u['web']:>5}")
+
+    # Which app build each owner used last (counts only). Tells who still needs an App Store update.
+    last_build: dict[str, tuple[str, str]] = {}
+    for v in views:
+        if (v.get("source") or "app") == "app" and v.get("build"):
+            at = str(v["viewed_at"])
+            if v["user_id"] not in last_build or at > last_build[v["user_id"]][0]:
+                last_build[v["user_id"]] = (at, str(v["build"]))
+    if last_build:
+        print("\n[usage] app build each owner used last")
+        for b, n in sorted(Counter(b for _, b in last_build.values()).items(), key=lambda kv: kv[0], reverse=True):
+            print(f"build {b:>6}  {n} owner{'s' if n != 1 else ''}")
 
     print("\n[usage] opens by hour (Mountain time)")
     for h in range(24):
