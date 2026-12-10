@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { disguiseName } from './storeDemo';
 import { supabase } from './supabase';
 
 export type MyTeam = {
@@ -38,8 +39,8 @@ export async function loadMyTeam(userId: string): Promise<MyTeam | null> {
   return {
     leagueId,
     teamId: team?.id ?? null,
-    teamName: team?.team_name ?? membership.team_name ?? team?.owner_name ?? null,
-    ownerName: team?.owner_name ?? ownerName ?? null,
+    teamName: disguiseName('team', team?.team_name ?? membership.team_name ?? team?.owner_name ?? null),
+    ownerName: disguiseName('owner', team?.owner_name ?? ownerName ?? null),
     role: membership.role ?? null,
   };
 }

@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 
 import { supabase } from './supabase';
+import { disguise } from './storeDemo';
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
 
@@ -42,7 +43,7 @@ export async function apiGet<T>(path: string): Promise<T> {
     const response = await reach(() => fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: stop.signal }));
     const body = await response.json().catch(() => null);
     if (!response.ok) throw failure(response.status, body);
-    return body as T;
+    return disguise(body) as T;
   } finally {
     clearTimeout(timer);
   }
@@ -95,7 +96,7 @@ export async function apiStream<E>(path: string, body: unknown, onEvent: (event:
     while ((newline = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
-      if (line) onEvent(JSON.parse(line) as E);
+      if (line) onEvent(disguise(JSON.parse(line)) as E);
     }
     if (done) break;
   }

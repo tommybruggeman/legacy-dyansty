@@ -408,6 +408,8 @@ export default function FrontOfficeScreen() {
         ) : null}
         {problem ? <Text style={styles.problem}>{problem}</Text> : null}
       </ScrollView>
+      {/* The chat scrolls under the clock: a solid strip keeps the time and battery readable. */}
+      <View pointerEvents="none" style={[styles.statusCover, { height: insets.top }]} />
       {pull.overlay}
 
       {!focused ? (
@@ -603,6 +605,7 @@ function ReportRing({ record }: { record?: string }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
+  statusCover: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: colors.bg },
   content: { padding: 16, paddingBottom: 20 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
   title: { color: colors.text, fontSize: 26, fontWeight: '800' },
