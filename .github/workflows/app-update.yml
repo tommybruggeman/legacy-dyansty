@@ -2,7 +2,8 @@
 # Phones download the update in the background and use it the next time the app opens.
 # Only JavaScript changes can go this way. Native changes (new packages with native code, app.json
 # plugins, icon, widgets) change the fingerprint runtime version, so they need a new build from Ship app;
-# phones on older builds simply don't get updates meant for newer ones.
+# The same update is also published to older App Store builds listed in mobile/store/older-runtimes.json
+# (after proving their only missing native code is guarded), so owners get it without updating the app.
 name: App update (no review)
 
 on:
@@ -42,3 +43,11 @@ jobs:
         run: |
           [ -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "SUPABASE_ANON_KEY secret is missing"; exit 1; }
           npx -y eas-cli@latest update --channel production --environment production --platform ios --message "$MESSAGE" --non-interactive
+      - name: Also publish to older App Store builds
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_API_URL: https://legacy-api-94901925561.us-central1.run.app
+          EXPO_PUBLIC_SUPABASE_URL: https://fhyaahtdbqbdbbspynye.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          MESSAGE: ${{ inputs.message }}
+        run: bash ../scripts/older_runtimes.sh

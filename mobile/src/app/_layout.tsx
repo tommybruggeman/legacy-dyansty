@@ -6,6 +6,7 @@ import { View } from 'react-native';
 
 import { PulseHost } from '../components/Feedback';
 import { LaunchIntro } from '../components/LaunchIntro';
+import { StoreUpdateGate } from '../components/StoreUpdateGate';
 import { AppLockProvider } from '../lib/appLock';
 import { listenForTaps, registerIfAllowed } from '../lib/push';
 import { SessionProvider, useSession } from '../lib/session';
@@ -77,6 +78,7 @@ export default function RootLayout() {
       <StatusBar style="light" />
       <RootStack />
       {intro ? <LaunchIntro onReady={() => SplashScreen.hideAsync().catch(() => {})} onDone={() => setIntro(false)} /> : null}
+      <StoreUpdateGate />
     </SessionProvider>
   );
 }

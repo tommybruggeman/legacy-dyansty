@@ -108,6 +108,13 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/app/version")
+def app_version() -> dict[str, Any]:
+    """The oldest app build allowed to run (older ones are asked to update in the App Store). No sign-in."""
+    from api.app_version import version_info
+    return version_info()
+
+
 def resolve_team(client: Client, user: Any) -> dict[str, Any]:
     """The owner's league and team, resolved like services/app_context.resolve_my_team."""
     return cache.cached(("team", user.id), 600, lambda: _resolve_team(client, user))

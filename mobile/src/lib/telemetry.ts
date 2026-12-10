@@ -10,8 +10,10 @@ import { newReplaySession, replaySoon, setFrameReporter, setPageShotReporter } f
 // Our own usage numbers and crash reports. Both go to the Legacy API (stored in our database / server log);
 // no outside analytics or crash service. Nothing here may ever block or break the app.
 
-const build = String(Constants.expoConfig?.ios?.buildNumber ?? '');
-const version = String(Constants.expoConfig?.version ?? '');
+// The installed binary's version and build. expoConfig comes from the newest over-the-air update, so on an older
+// App Store build it would name the newer build instead.
+const build = String(Constants.nativeBuildVersion ?? Constants.expoConfig?.ios?.buildNumber ?? '');
+const version = String(Constants.nativeAppVersion ?? Constants.expoConfig?.version ?? '');
 
 // kind: screen (a timed page view), tap, swipe, push_open, app_open, app_close. detail holds tap spots (0-1 of the screen) etc.
 type View = { screen: string; seconds: number; at: string; kind?: string; detail?: Record<string, unknown> };
