@@ -1,0 +1,41 @@
+name: App Store downloads
+
+# Copies Apple's daily App Store numbers (downloads and discovery by source) into our database for the
+# Owner activity console's Downloads tab. Free: one short run a day. Prints counts only (this repo is public).
+# Secrets: ASC_ANALYTICS_KEY_ID + ASC_ANALYTICS_KEY_P8 (an Admin App Store Connect API key; falls back to
+# ASC_KEY_ID + ASC_KEY_P8), ASC_ISSUER_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+on:
+  schedule:
+    - cron: "20 14 * * *"   # Apple posts the day before by mid-morning Pacific
+  workflow_dispatch:
+    inputs:
+      status_only:
+        description: Only say what Apple has ready (copy nothing)
+        type: boolean
+        default: false
+
+concurrency:
+  group: app-store-analytics
+  cancel-in-progress: false
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install supabase requests "pyjwt[crypto]"
+      - name: Copy Apple's numbers
+        env:
+          ASC_ANALYTICS_KEY_ID: ${{ secrets.ASC_ANALYTICS_KEY_ID }}
+          ASC_ANALYTICS_KEY_P8: ${{ secrets.ASC_ANALYTICS_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ "${{ inputs.status_only }}" = "true" ]; then python -m scripts.app_store_analytics --status; else python -m scripts.app_store_analytics; fi
