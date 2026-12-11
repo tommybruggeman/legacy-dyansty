@@ -6,6 +6,7 @@ the asker's authenticated Supabase client, so database rules still apply.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Mapping
@@ -387,11 +388,12 @@ class ChatTurn:
 
 def chat_turn(client: Any, owner: Owner, *, question: str, history: list[dict[str, str]], conversation_id: str | None, pack: str,
               tools: ToolRegistry, on_event: Any = None, week_context: str | None = None, inbox: Any = None,
-              images: list[screenshots.Shot] | None = None, assistant_extra: Any = None) -> ChatTurn:
+              images: list[screenshots.Shot] | None = None, assistant_extra: Any = None, shadow_tools: Any = None) -> ChatTurn:
     """One question and answer: run Claude, save the conversation, log the cost.
     inbox(final) hands over anything the owner typed while the answer was being worked on (see ClaudeClient.run).
     images: screenshots attached to this question (league_ai.screenshots); only their text reading is saved.
-    assistant_extra() adds fields to the saved answer (the move cards the GM proposed, api.gm_moves)."""
+    assistant_extra() adds fields to the saved answer (the move cards the GM proposed, api.gm_moves).
+    shadow_tools() builds a second tool registry for the side-by-side model test (league_ai.shadow_model)."""
     added: list[str] = []
 
     def take(final: bool) -> list[str]:
@@ -416,11 +418,19 @@ def chat_turn(client: Any, owner: Owner, *, question: str, history: list[dict[st
     topic = question_topic(routed)
     sources = LeagueDataSources(client=client, league_id=owner.league_id, season=owner.season)
     model = pick_model(topic, conversation_id or question)
+    prior = _prior_facts(memory, conversation_id) if history else None
+    from league_ai import shadow_model
+    shadow = shadow_model.start(client, owner, tools_factory=shadow_tools, images=images, question=question, history=history, pack=pack,
+                                week_context=week_context, effort=effort_for(routed), topic=topic, prior_facts=prior, sources=sources,
+                                screenshot_reading=reading or None)
+    started = time.monotonic()
     result = answer(question=question, history=history, asker=owner.asker(), sources=sources, tools=tools,
                     client=ClaudeClient(replace(load_config(), model=model) if model else None), pack=pack, on_event=on_event,
-                    week_context=week_context, turn_effort=effort_for(routed), prior_facts=_prior_facts(memory, conversation_id) if history else None,
+                    week_context=week_context, turn_effort=effort_for(routed), prior_facts=prior,
                     images=images or None, screenshot_reading=reading or None,
                     **({"inbox": take} if inbox else {}))
+    answer_seconds = time.monotonic() - started
+    checked = None
     result.screenshot = reading
     if result.ok and fact_check.enabled():
         evidence = ([{"tool": "owner_screenshot", "input": {}, "result": reading}] if reading else []) + list(result.evidence)
@@ -441,6 +451,10 @@ def chat_turn(client: Any, owner: Owner, *, question: str, history: list[dict[st
         conversation_id = memory.save_conversation(conversation_id, full)
     record_usage(client, row_from_trace(result.trace, league_id=owner.league_id, user_id=owner.user_id, feature="chat",
                                         topic=topic, conversation_id=conversation_id))
+    if shadow is not None:
+        shadow.finish(result, facts_wrong=len(checked.problems) if checked is not None and checked.ran else None,
+                      fact_fixed=bool(checked is not None and checked.fixed), seconds=answer_seconds, conversation_id=conversation_id,
+                      model=model or load_config().model)
     notes_changed = any(name in ("remember", "forget") for name in result.trace.tool_calls)
     return ChatTurn(result, conversation_id, notes_changed)
 
