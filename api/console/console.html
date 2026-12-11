@@ -242,7 +242,7 @@ function orderKeys(gname, keys){
 }
 
 // ---------- sections ----------
-const SECTIONS = ['Overview','Traffic','Pages','Heatmap','Flows','Funnels','Retention','Signals','Owners','Sessions','Feedback','Reports','Ask AI'];
+const SECTIONS = ['Overview','Downloads','Traffic','Pages','Heatmap','Flows','Funnels','Retention','Signals','Owners','Sessions','Feedback','Reports','Ask AI'];
 function rail(){ document.getElementById('rail').innerHTML = SECTIONS.map(s=>`<button class="${S.sec===s?'on':''}" data-sec="${s}">${s}${s==='Reports'?`<small>${S.reports.length}</small>`:''}</button>`).join(''); }
 function askBtn(q){ return `<button class="ask" data-askq="${esc(q)}">Ask AI ↗</button>`; }
 function panel(cls,title,sub,body,q){ return `<section class="p ${cls}"><div class="ph"><b>${esc(title)}${sub?`<span class="sub">${esc(sub)}</span>`:''}</b>${q?askBtn(q):''}</div>${body}</section>`; }
@@ -741,7 +741,62 @@ function aiSec(){
      <label class="note"><input type="checkbox" id="deep" ${S.deep?'checked':''}> Dig deeper (a stronger model, a few cents)</label></div>`)}</div>`;
   return [html,()=>{ S.chat.forEach((m,i)=>{ if(m.r) drawReport('ai'+i,m.r); }); document.getElementById('main').querySelector('.msg:last-of-type')?.scrollIntoView({block:'nearest'}); }];
 }
-const RENDER={Overview:overview,Traffic:traffic,Pages:pagesSec,Heatmap:heatmap,Signals:signals,Feedback:feedbackSec,Flows:flows,Funnels:funnels,Retention:retention,Owners:owners,Sessions:sessions,Reports:reports,'Ask AI':aiSec};
+
+// ---------- downloads: how people find the app (Apple's numbers + our own visitor and share-link tracking) ----------
+let DL=null, DLERR='', DLBUSY=false;
+async function loadDownloads(){ if(DLBUSY) return; DLBUSY=true;
+  try{ DL=await api('/commissioner/activity/downloads?days=365'); DLERR=''; }catch(e){ DLERR=e.message; }
+  DLBUSY=false; if(S.sec==='Downloads') render(); }
+const isFirst = r => /first/i.test(r[2]);
+const isRedl = r => /redownload/i.test(r[2]);
+function dayKey(ds){ return S.by==='week'?isoWeek(ds):S.by==='weekday'?DAYS[(new Date(ds+'T12:00:00Z').getUTCDay()+6)%7]:ds; }
+function downloads(){
+  if(!DL){ if(!DLERR) loadDownloads(); return [`<h2>Downloads</h2>${DLERR?`<section class="p"><b>${esc(DLERR)}</b></section>`:'<p class="lede">Loading…</p>'}`,()=>{}]; }
+  const lo=fmtD.format(new Date((NOW-S.range*86400)*1000));
+  const A=DL.apple.filter(r=>r[0]>lo), dl=A.filter(r=>r[1]==='downloads'), disc=A.filter(r=>r[1]==='discovery');
+  const sum=(rs)=>rs.reduce((a,r)=>a+r[8],0);
+  const first=dl.filter(isFirst), redl=dl.filter(isRedl);
+  const pv=disc.filter(r=>/page view/i.test(r[2])&&!r[3]), imp=disc.filter(r=>/impression/i.test(r[2])&&!r[3]);
+  const V=DL.visitors.filter(v=>(v.last||'')>=lo), outsiders=V.filter(v=>!v.member);
+  const clicks=DL.clicks.filter(c=>c[0]>=lo);
+  const sync=DL.sync||{};
+  const kp=[['First-time downloads',sum(first)],['Redownloads',sum(redl)],['Product page views',sum(pv)],['Seen in lists',sum(imp)],['Visitors not in the league',outsiders.length],['Share-link clicks',clicks.length]]
+    .map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${fmt(v)}</div></div>`).join('');
+  const srcs=[...new Set(A.map(r=>r[4]||'Unknown'))].sort();
+  const srcRows=srcs.map(s=>{ const m=r=>(r[4]||'Unknown')===s; const f=sum(first.filter(m)), p=sum(pv.filter(m));
+    return [esc(s),f,sum(redl.filter(m)),p,sum(imp.filter(m)),p?Math.round(100*f/p)+'%':'—']; }).sort((a,b)=>b[1]-a[1]);
+  const where=new Map(); first.forEach(r=>{ const k=(r[6]||'?')+' · '+(r[7]||'?'); where.set(k,(where.get(k)||0)+r[8]); });
+  const whereRows=[...where].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([k,v])=>[esc(k),v]);
+  const refRows=(DL.referrers||[]).map(r=>[esc(r[0]),esc(r[1]||'—'),esc(r[2]||'—'),esc(r[3]),r[4]]);
+  const when=t=>t?new Date(t).toLocaleString([], {timeZone:tz,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'—';
+  const visRows=V.slice().sort((a,b)=>String(b.first).localeCompare(String(a.first))).map((v,i)=>`<tr class="click" data-vis="${i}"><td>${when(v.first)}</td><td><b>${esc(v.who)}</b></td><td>${esc([v.device,v.os].filter(Boolean).join(' · '))}</td><td>${esc([v.locale,v.tz].filter(Boolean).join(' · '))}</td><td class="n">${v.opens}</td><td class="n">${Math.round(v.seconds/6)/10}</td><td class="n">${v.sign_in_tries}${v.sign_in_failed?` <span style="color:var(--bad)">(${v.sign_in_failed} failed)</span>`:''}</td><td class="n">${v.help_taps}</td><td>${esc(v.found_via||'—')}${v.found_words?`: <b>“${esc(v.found_words)}”</b>`:''}</td><td>${when(v.last)}</td></tr>${S.vis===i?`<tr><td colspan="10"><div class="note">${v.steps.map(st=>`${when(st[0])} · ${esc(st[1])}${st[3]?` · ${st[3]}s`:''}${st[4]?` · ${esc(Object.entries(st[4]).map(([k,x])=>k+': '+x).join(', '))}`:''}`).join('<br>')}</div></td></tr>`:''}`).join('');
+  const srcTbl=(DL.sources||[]).map(s=>[esc(s.src),s.clicks,s.people,esc(s.refs.map(([r,n])=>`${r} (${n})`).join(', ')||'—')]);
+  const clickRows=clicks.slice(-100).reverse().map(c=>[when(c[0]),esc(c[1]),esc(c[2]||'—'),esc(c[3]),esc(c[4])]);
+  const link=BASE+DL.share_base+encodeURIComponent((S.linkSrc||'reddit').toLowerCase());
+  const status = DL.missing&&DL.missing.length ? `<b style="color:var(--bad)">Run download-tracking.sql in Supabase to turn this on.</b>`
+    : sync.ran_at ? `Apple's numbers last checked ${when(sync.ran_at)}: ${esc(sync.note||sync.status||'')}` : `Apple's numbers haven't been fetched yet (needs the Admin API key).`;
+  const html=`<h2>Downloads</h2><p class="lede">How people find the app. Last ${S.range} days. ${status}</p>
+   <div class="kpis">${kp}</div>
+   <div class="grid">
+    ${panel('c8','First-time downloads by source',`Apple, by ${S.by==='weekday'?'weekday':S.by}`,'<div class="chart" id="ch-dl"></div>')}
+    ${panel('c4','What Apple will and won\'t tell us','',`<p class="note">Apple counts every download by <b>source</b> (App Store search, browsing the App Store, another app like Messages or Chrome, a website in Safari) with country and device, a day or two late.<br><br>The exact <b>website, app or campaign link</b> only shows for groups of 5 or more people. One person is always hidden.<br><br>Apple never shares <b>search keywords</b> for normal App Store search. The "How did you find us?" question on the sign-in screen is how we learn those.</p>`)}
+    ${panel('c6','How people found the app','Apple · conversion = first-time downloads ÷ product page views',tableHTML(['Source','First-time','Redownloads','Page views','Seen in lists','Conversion'],srcRows,'No Apple numbers yet.'))}
+    ${panel('c6','Where (first-time downloads)','country · device',tableHTML(['Country · device','Downloads'],whereRows,'No Apple numbers yet.'))}
+    ${panel('','Referring websites, apps and campaigns',`Apple's detailed report${DL.referrer_period?' · '+DL.referrer_period.toLowerCase():''} · only groups of 5+ people`,tableHTML(['Source','Website or app','Campaign','Download type','Downloads'],refRows,'Nothing yet. Apple hides any referrer or campaign with fewer than 5 people.'))}
+    ${panel('','People using the app who aren\'t signed in','anonymous install id · tap a row for every step',visRows?`<div class="tbl"><table><thead><tr><th>First seen</th><th>Who</th><th>Device</th><th>Language · time zone</th><th class="n">Opens</th><th class="n">Minutes</th><th class="n">Sign-in tries</th><th class="n">Help taps</th><th>How they found us</th><th>Last seen</th></tr></thead><tbody>${visRows}</tbody></table></div>`:'<p class="note">Nobody yet. This starts with the app update that adds visitor tracking.</p>')}
+    ${panel('c6','Our share link','every click, even one person',`<div class="row"><input id="lsrc" value="${esc(S.linkSrc||'reddit')}" style="width:140px" aria-label="Source tag"><input id="lurl" readonly value="${esc(link)}" style="flex:1;min-width:0"><button class="btn" id="lcopy">Copy</button></div><p class="note">Share this instead of the App Store link. Change the tag per place you post it (reddit, groupme, twitter…).</p>`+tableHTML(['Tag','Clicks','People','Came from'],srcTbl,'No clicks yet.'))}
+    ${panel('c6','Latest clicks','',tableHTML(['When','Tag','Page they came from','Device','Language'],clickRows,'No clicks yet.'))}
+   </div>`;
+  return [html,()=>{
+    const ks=[...new Set(first.map(r=>dayKey(r[0])))].sort(); const keys=S.by==='weekday'?DAYS:ks;
+    const ss=[...new Set(first.map(r=>r[4]||'Unknown'))];
+    chart('ch-dl',{legend:{show:true,bottom:0,textStyle:{color:INK2,fontSize:11}},grid:{left:40,right:14,top:22,bottom:46},xAxis:xCat(keys.map(k=>S.by==='day'?k.slice(5):k)),yAxis:yVal(),
+      series:ss.map((s,i)=>barS(s,keys.map(k=>sum(first.filter(r=>(r[4]||'Unknown')===s&&dayKey(r[0])===k))),i%C.length,'a'))});
+    const inp=document.getElementById('lsrc'); if(inp) inp.addEventListener('input',()=>{ S.linkSrc=inp.value.replace(/[^a-z0-9_.-]/gi,'').toLowerCase(); document.getElementById('lurl').value=BASE+DL.share_base+encodeURIComponent(S.linkSrc||'direct'); });
+    const cp=document.getElementById('lcopy'); if(cp) cp.addEventListener('click',()=>{ const u=document.getElementById('lurl'); u.select(); try{ navigator.clipboard.writeText(u.value); }catch(_){ document.execCommand('copy'); } cp.textContent='Copied'; });
+  }];
+}
+const RENDER={Overview:overview,Downloads:downloads,Traffic:traffic,Pages:pagesSec,Heatmap:heatmap,Signals:signals,Feedback:feedbackSec,Flows:flows,Funnels:funnels,Retention:retention,Owners:owners,Sessions:sessions,Reports:reports,'Ask AI':aiSec};
 function render(){ charts.splice(0).forEach(c=>c.dispose()); rail(); const [html,after]=RENDER[S.sec](); document.getElementById('main').innerHTML=html; after(); }
 function ownerSelect(){ const sel=document.getElementById('f-owner'); sel.innerHTML='<option value="">All owners</option>'+EV.owners.map((n,i)=>`<option value="${i}">${esc(n)}</option>`).join(''); sel.value=S.owner; }
 document.getElementById('f-owner').addEventListener('change',e=>{S.owner=e.target.value; render();});
@@ -754,9 +809,10 @@ function tick(){ const d=DET[S.playKey]; if(!S.playing||!d||d.loading) return; c
 document.addEventListener('input',e=>{ if(e.target.classList.contains('scrub')){ S.frame=+e.target.value; S.playing=false; clearTimeout(timer); paintPlayer(); } });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&S.modal) closeReplay(); });
 document.addEventListener('click',e=>{
-  const t=e.target.closest('[data-bdnext],[data-heat],[data-layer],[data-where],[data-sec],[data-askq],[data-sort],[data-owner],[data-sess],[data-fr],[data-play],[data-funnel],[data-load],[data-saveai],[data-replay],[data-close],[data-delrep],#rsave,#aisend,#fab,#modal'); if(!t) return;
+  const t=e.target.closest('[data-vis],[data-bdnext],[data-heat],[data-layer],[data-where],[data-sec],[data-askq],[data-sort],[data-owner],[data-sess],[data-fr],[data-play],[data-funnel],[data-load],[data-saveai],[data-replay],[data-close],[data-delrep],#rsave,#aisend,#fab,#modal'); if(!t) return;
   const d=t.dataset;
   if(t.id==='modal'){ if(e.target===t) closeReplay(); return; }
+  if(d.vis!=null){ S.vis=S.vis===+d.vis?null:+d.vis; render(); return; }
   if(d.close){ closeReplay(); return; }
   if(d.replay){ openReplay(d.replay); return; }
   if(d.fr||d.play){ const det=DET[S.playKey]; if(!det||det.loading) return; const n=framesOf(det).length;

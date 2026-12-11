@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from supabase import Client, create_client
 
@@ -1410,6 +1410,56 @@ def activity_console() -> Response:
     with open(_CONSOLE, encoding="utf-8") as f:
         return Response(f.read(), media_type="text/html; charset=utf-8",
                         headers={"Cache-Control": "no-cache", "Content-Security-Policy": "frame-ancestors *"})
+
+
+class VisitorBatch(BaseModel):
+    install_id: str
+    profile: dict[str, Any] = {}
+    events: list[dict[str, Any]] = []
+
+
+@app.post("/visitor/events")
+def visitor_events(body: VisitorBatch, request: Request, authorization: str = Header(default="")) -> dict[str, Any]:
+    """What the app does while nobody is signed in (anonymous install id): screens, time, sign-in tries, "How did
+    you find us?". No sign-in needed; a token, when sent right after signing in, ties the install to that account."""
+    from api import visitors
+    if not visitors.allow(visitors.client_ip(request.headers, request.client.host if request.client else None)):
+        return {"ok": True, "saved": 0}
+    client = create_client(_env("SUPABASE_URL"), _env("SUPABASE_ANON_KEY"))
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() == "bearer" and token:
+        client.postgrest.auth(token)  # the database checks it; log_visitor reads auth.uid()
+    saved = visitors.save_events(client, install_id=body.install_id, profile=body.profile, events=body.events)
+    if not saved and token and body.events:  # an expired token: keep the events, just without the account link
+        saved = visitors.save_events(create_client(_env("SUPABASE_URL"), _env("SUPABASE_ANON_KEY")),
+                                     install_id=body.install_id, profile=body.profile, events=body.events)
+    return {"ok": True, "saved": saved}
+
+
+@app.get("/get")
+@app.get("/get/{src}")
+def share_link(request: Request, src: str | None = None) -> Response:
+    """Our App Store link: logs the click (source tag, referring page, a salted visitor hash), then goes to the store."""
+    from api import visitors
+    tag = visitors.clean_src(src or request.query_params.get("src"))
+    ip = visitors.client_ip(request.headers, request.client.host if request.client else None)
+    if visitors.allow("get:" + ip, per_minute=20):
+        client = create_client(_env("SUPABASE_URL"), _env("SUPABASE_ANON_KEY"))
+        visitors.log_click(client, src=tag, referer=request.headers.get("referer", ""), ip=ip,
+                           ua=request.headers.get("user-agent", ""), lang=request.headers.get("accept-language", ""))
+    return RedirectResponse(visitors.store_url(tag), status_code=302, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/commissioner/activity/downloads")
+def commissioner_activity_downloads(days: int = Query(90, ge=1, le=730), owner_auth: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
+    """The console's Downloads tab: Apple's daily numbers by source, visitors who aren't signed in, share-link clicks."""
+    from api import usage_stats, visitors
+    client, user = owner_auth
+    ctx = _activity_viewer(client, user)
+    def load() -> dict[str, Any]:
+        owners = usage_stats.owners_from_teams(commissioner.overview(client, ctx["league_id"])["teams"])
+        return visitors.build(visitors.load(client, days), owners=owners)
+    return cache.cached(("downloads", ctx["league_id"], days), 60, load)
 
 
 @app.post("/commissioner/add")
