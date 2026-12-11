@@ -13,11 +13,5 @@ jobs:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
-          T=$(gcloud auth print-access-token)
-          F='metric.type="compute.googleapis.com/instance/cpu/utilization" AND metric.labels.instance_name="legacy-live-watcher"'
-          curl -s -G -H "Authorization: Bearer $T" "https://monitoring.googleapis.com/v3/projects/legacy-dynasty-25024/timeSeries" \
-            --data-urlencode "filter=$F" --data-urlencode "interval.startTime=2026-12-06T17:00:00Z" --data-urlencode "interval.endTime=2026-12-07T05:00:00Z" \
-            --data-urlencode "aggregation.alignmentPeriod=1200s" --data-urlencode "aggregation.perSeriesAligner=ALIGN_MEAN" \
-            | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('error',{}).get('message','')); [print(p['interval']['endTime'], round(p['value']['doubleValue']*100,1)) for s in d.get('timeSeries',[]) for p in s['points']]"
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command "free -m; systemctl list-units 'legacy-*' --no-pager --plain | cut -c1-90; sudo journalctl -u legacy-watcher --since '2026-12-06 20:00' --until '2026-12-06 20:30' --no-pager -o cat | grep -viE 'streamlit' | cut -c1-120 | tail -5; sudo journalctl -k --since '2026-12-06' --until '2026-12-08' --no-pager | grep -ciE 'oom|out of memory'"
+            --command "free -m; for p in \$(pgrep -f python); do echo \$(grep -E 'VmRSS|VmSwap' /proc/\$p/status | tr -s ' ' | tr '\n' ' ') \$(tr '\0' ' ' < /proc/\$p/cmdline | cut -c1-80); done; cat /etc/systemd/system/legacy-practice.timer /etc/systemd/system/legacy-sleeper-sync.service | grep -E 'On|Exec'; uptime"
