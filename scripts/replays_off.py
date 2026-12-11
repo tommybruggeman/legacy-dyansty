@@ -27,8 +27,14 @@ def main() -> int:
     left = 0
     bucket = client.storage.from_("replays")
     for owner in bucket.list("", {"limit": 1000}) or []:
-        left += len(bucket.list(owner["name"], {"limit": 1000}) or [])
-    print(f"[replays] sessions left in bucket: {left}")
+        for folder in bucket.list(owner["name"], {"limit": 1000}) or []:  # what's left: whole-page pictures (<owner>/pages/...)
+            path = f"{owner['name']}/{folder['name']}"
+            files = [f"{path}/{f['name']}" for f in bucket.list(path, {"limit": 1000}) or []]
+            for i in range(0, len(files), 100):
+                bucket.remove(files[i:i + 100])
+            if not files:
+                left += 1
+    print(f"[replays] folders left with nothing removed: {left}")
     return 0
 
 
