@@ -99,6 +99,50 @@ def ai_spend(client) -> None:
     print(f"[cost] last 30 days, spend per owner with calls (unnamed, high to low): " + ", ".join(f"${v:.2f}" for v in spread))
 
 
+def chat_breakdown(client) -> None:
+    """Where GM chat money goes: by question topic and effort, and reading vs writing (numbers only)."""
+    from league_ai.usage import PRICES
+    rows = _all(client.table("league_ai_usage").select(
+        "created_at,feature,model,effort,topic,cost_usd,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tool_calls,rounds,user_id").eq("feature", "chat").order("id"))
+    if not rows:
+        return
+    print(f"\n[chat] {len(rows)} chat answers")
+    by: dict[str, dict] = defaultdict(lambda: {"n": 0, "cost": 0.0})
+    parts = defaultdict(float)
+    toks = defaultdict(int)
+    tools: dict[str, int] = defaultdict(int)
+    ntools, rounds = [], []
+    for r in rows:
+        c = _f(r.get("cost_usd"))
+        for key in (f"topic={r.get('topic') or '?'}", f"effort={r.get('effort') or '?'}", f"model={r.get('model')}"):
+            by[key]["n"] += 1
+            by[key]["cost"] += c
+        pr = PRICES.get(r.get("model") or "")
+        if pr:
+            parts["fresh input (new words read)"] += (r.get("input_tokens") or 0) * pr[0] / 1e6
+            parts["output (thinking + answer)"] += (r.get("output_tokens") or 0) * pr[1] / 1e6
+            parts["cache write (first read of pack)"] += (r.get("cache_write_tokens") or 0) * pr[2] / 1e6
+            parts["cache read (re-read pack)"] += (r.get("cache_read_tokens") or 0) * pr[3] / 1e6
+        for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"):
+            toks[k] += r.get(k) or 0
+        tc = r.get("tool_calls") or []
+        ntools.append(len(tc))
+        rounds.append(r.get("rounds") or 0)
+        for t in tc:
+            tools[str(t)] += 1
+    for k in sorted(by, key=lambda k: (k.split("=")[0], -by[k]["cost"])):
+        v = by[k]
+        print(f"  {k} | {v['n']} answers | ${v['cost']:.2f} | ${v['cost'] / v['n']:.3f} each")
+    tot = sum(parts.values()) or 1
+    print("[chat] cost by token type:")
+    for k, v in sorted(parts.items(), key=lambda kv: -kv[1]):
+        print(f"  {k}: ${v:.2f} ({v / tot:.0%})")
+    n = len(rows)
+    print("[chat] avg tokens per answer: " + ", ".join(f"{k} {toks[k] / n:,.0f}" for k in toks))
+    print(f"[chat] avg tool calls {sum(ntools) / n:.1f}, avg rounds {sum(rounds) / n:.1f}, answers with 0 tools {sum(1 for x in ntools if not x)}")
+    print("[chat] tool use counts: " + ", ".join(f"{k} {v}" for k, v in sorted(tools.items(), key=lambda kv: -kv[1])[:25]))
+
+
 def storage(client) -> None:
     for bucket in ("replays",):
         try:
@@ -158,6 +202,7 @@ def owners_active(client) -> None:
 def main() -> int:
     client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
     ai_spend(client)
+    chat_breakdown(client)
     print()
     owners_active(client)
     table_counts(client)
