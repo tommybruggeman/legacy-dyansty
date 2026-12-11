@@ -11,7 +11,7 @@ on:
       check:
         description: Which check to run
         type: choice
-        options: [odds_backtest, odds_trial, odds_grade, start_sit_grade, projection_blend, practice_test, weekly_cards, shadow_scoring, live_projection_study, espn_feed_check, final_scores_check, projection_accuracy, projection_calibration, win_odds_study, trade_backtest, trade_fit, answer_eval, fd_check, own_scores_check, projection_by_stat, weather_study, projection_trace, seed_owner_profiles, save_scoring, speed_test, speed_test_smoke, gm_repro, live_gaps, app_usage, activity_health, status_probe, practice_probe, news_probe, live_context_check, cost_report, route_eval]
+        options: [odds_backtest, odds_trial, odds_grade, start_sit_grade, projection_blend, practice_test, weekly_cards, shadow_scoring, live_projection_study, espn_feed_check, final_scores_check, projection_accuracy, projection_calibration, win_odds_study, trade_backtest, trade_fit, answer_eval, fd_check, own_scores_check, projection_by_stat, weather_study, projection_trace, seed_owner_profiles, save_scoring, speed_test, speed_test_smoke, gm_repro, live_gaps, app_usage, activity_health, status_probe, practice_probe, news_probe, live_context_check, cost_report, route_eval, replays_off]
         default: odds_backtest
       minutes:
         description: speed_test - minutes to watch after kickoff (max 330); app_usage - days to look back (default 7)
@@ -47,6 +47,8 @@ jobs:
             speed_test_smoke) python -m scoring.speed_test --wait 0 --minutes 1 --every 3 --smoke ;;
             # what the league costs: AI spend by month/feature/model, storage, counts (numbers only, owners unnamed)
             cost_report) python -m scripts.cost_report ;;
+            # one time (Tommy 2026-12-11): block new replay pictures and delete the saved ones (counts only)
+            replays_off) python -m scripts.replays_off ;;
             # PAID (cap $3): simple lookup questions answered by Sonnet and Haiku, fact checked + blind judged; tool output sizes
             route_eval) EVAL_BUDGET="${{ inputs.minutes == '230' && '3' || inputs.minutes }}" EVAL_HARD=1 EVAL_OWNERS=10 EVAL_MAX=107 python -m league_ai.route_eval ;;
             # where owners spend time in the app and website (numbers only, owners unnamed)

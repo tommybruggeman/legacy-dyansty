@@ -8,6 +8,10 @@ import { supabase } from './supabase';
 // Played back in order with the tap spots, it shows what each owner saw and did.
 // Nothing is captured while the keyboard is up, so typed text isn't recorded. Never blocks or breaks the app.
 
+// Off since 2026-12-11 (Tommy): macro usage tracking is enough, and the pictures filled our free storage.
+// The bucket also refuses uploads now, so older builds stop too. Flip to true to bring replays back.
+const REPLAYS_ON = false;
+
 const WIDTH = 300; // pixels wide; about 15 KB a picture
 const MIN_GAP_MS = 1200;
 const MAX_PER_SESSION = 200;
@@ -36,6 +40,7 @@ export function setPageShotReporter(fn: (path: string, screen: string, h: number
 }
 
 export function newReplaySession() {
+  if (!REPLAYS_ON) return;
   session = `${Date.now()}`;
   count = 0;
   supabase.auth.getSession().then(({ data }) => {
