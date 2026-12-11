@@ -14,4 +14,4 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command "free -m; for p in \$(pgrep -f python); do echo \$(grep -E 'VmRSS|VmSwap' /proc/\$p/status | tr -s ' ' | tr '\n' ' ') \$(tr '\0' ' ' < /proc/\$p/cmdline | cut -c1-80); done; cat /etc/systemd/system/legacy-practice.timer /etc/systemd/system/legacy-sleeper-sync.service | grep -E 'On|Exec'; uptime"
+            --command "sudo pkill -f /tmp/la_probe.py; sleep 2; sudo rm -f /tmp/la_probe.py; pgrep -fc la_probe.py; free -m"
