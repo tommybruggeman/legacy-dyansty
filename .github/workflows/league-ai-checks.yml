@@ -20,7 +20,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.check == 'speed_test' && 355 || 45 }}
+    timeout-minutes: ${{ inputs.check == 'speed_test' && 355 || (inputs.check == 'route_eval' && 150) || 45 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,7 +48,7 @@ jobs:
             # what the league costs: AI spend by month/feature/model, storage, counts (numbers only, owners unnamed)
             cost_report) python -m scripts.cost_report ;;
             # PAID (cap $3): simple lookup questions answered by Sonnet and Haiku, fact checked + blind judged; tool output sizes
-            route_eval) EVAL_BUDGET=3 python -m league_ai.route_eval ;;
+            route_eval) EVAL_BUDGET="${{ inputs.minutes == '230' && '3' || inputs.minutes }}" EVAL_HARD=1 EVAL_OWNERS=10 EVAL_MAX=107 python -m league_ai.route_eval ;;
             # where owners spend time in the app and website (numbers only, owners unnamed)
             # our own player status feed (ESPN report) vs the app's nightly Sleeper status; saves nothing
             status_probe) python -m scripts.status_probe ;;

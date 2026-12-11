@@ -26,7 +26,10 @@ EXPERIMENT = "route_eval_v1"
 BUDGET = float(os.environ.get("EVAL_BUDGET", "3") or 3)
 OWNERS = int(os.environ.get("EVAL_OWNERS", "2") or 2)
 CHEAP = os.environ.get("ROUTE_MODEL", "claude-haiku-5-5")
-PAIR_MAX = 0.30  # the most one question (both answers, checks, judge) should cost
+PAIR_MAX = 0.30  # the most one simple question (both answers, checks, judge) should cost
+HARD_PAIR_MAX = 0.50
+MAX_QUESTIONS = int(os.environ.get("EVAL_MAX", "0") or 0)  # 0 = no cap
+WITH_HARD = os.environ.get("EVAL_HARD", "0") == "1"  # also judgment questions (start/sit, trades, contracts) from answer_eval
 
 
 def questions(mine: Mapping[str, Any], rankings: list[Mapping[str, Any]]) -> list[tuple[str, str]]:
@@ -94,7 +97,16 @@ def main() -> int:
             fo = s.front_office()
             mine = next((r for r in fo.get("rankings") or [] if str(r.get("team_id")) == o.league_team_id), None)
             if mine:
-                picked.append((o, s, fo, questions(mine, fo.get("rankings") or [])))
+                qs = questions(mine, fo.get("rankings") or [])
+                if WITH_HARD:
+                    from league_ai.answer_eval import candidates
+                    hard = [(k, c[0]["q"]) for k, c in candidates(mine, fo.get("rankings") or []).items() if c]
+                    hard += [("start_sit", c["q"]) for c in (candidates(mine, fo.get("rankings") or []).get("start_sit") or [])[1:3]]
+                    mixed: list[tuple[str, str]] = []
+                    for i in range(max(len(qs), len(hard))):  # alternate so a budget stop still leaves a mix
+                        mixed += qs[i:i + 1] + hard[i:i + 1]
+                    qs = mixed
+                picked.append((o, s, fo, qs))
         except Exception as exc:
             print(f"skip an owner: {type(exc).__name__}", flush=True)
     print(f"{len(picked)} owners x {len(picked[0][3]) if picked else 0} questions, {base} vs {CHEAP}, budget ${BUDGET:.2f}", flush=True)
@@ -131,10 +143,14 @@ def main() -> int:
     for o, s, fo, qs in picked:
         for kind, q in qs:
             n += 1
-            if spent + PAIR_MAX > BUDGET:
+            hard_kind = kind in ("start_sit", "trade_find", "trade_target", "buy_sell", "contract", "pickup", "playoffs", "owner_style")
+            if MAX_QUESTIONS and n > MAX_QUESTIONS:
+                print(f"question cap reached ({MAX_QUESTIONS})", flush=True)
+                break
+            if spent + (HARD_PAIR_MAX if hard_kind else PAIR_MAX) > BUDGET:
                 print(f"budget stop before question {n}: spent ${spent:.2f}", flush=True)
                 break
-            item: dict[str, Any] = {"n": n, "kind": kind, "question": q, "router_topic": topic(q), "router_effort": effort_for(q), "answers": []}
+            item: dict[str, Any] = {"n": n, "kind": kind, "hard": hard_kind, "question": q, "router_topic": topic(q), "router_effort": effort_for(q), "answers": []}
             for model in (base, CHEAP):
                 try:
                     item["answers"].append(ask(o, s, fo, q, model))
@@ -151,13 +167,16 @@ def main() -> int:
                 except Exception as exc:
                     item["winner"] = f"judge failed ({type(exc).__name__})"
             items.append(item)
-            line = " | ".join(f"{x['model'][7:]} ok={x.get('ok')} wrong={x.get('facts_wrong')} ${x.get('cost', 0):.4f} {x.get('seconds')}s tools={len(x.get('tools') or [])}"
+            line = " | ".join(f"{x['model'][7:]} ok={x.get('ok')}{'' if x.get('ok') else ' err=' + str(x.get('error'))} wrong={x.get('facts_wrong')} ${x.get('cost', 0):.4f} {x.get('seconds')}s tools={len(x.get('tools') or [])}"
                               for x in item["answers"])
             print(f"{n:>2}. {kind:<10} router={item['router_topic']}/{item['router_effort']} | {line} | winner={str(item.get('winner'))[7:]} | total ${spent:.2f}", flush=True)
         else:
             continue
         break
 
+    for it in items:  # keep the saved row small: the judge already used the raw tool data
+        for a in it.get("answers") or []:
+            a.pop("data", None)
     summary = summarize(items)
     summary["tool_output_chars"] = {k: {"calls": len(v), "avg_chars": round(sum(v) / len(v)), "approx_tokens": round(sum(v) / len(v) / 4)}
                                     for k, v in sorted(tool_chars.items(), key=lambda kv: -sum(kv[1]))}
@@ -193,6 +212,20 @@ def summarize(items: list[Mapping[str, Any]]) -> dict[str, Any]:
     out["judge_wins"] = dict(wins)
     by_kind: dict[str, str] = {it["kind"] + f"#{it['n']}": str(it.get("winner")) for it in items}
     out["winner_by_question"] = by_kind
+    kinds: dict[str, dict[str, Any]] = defaultdict(lambda: {"n": 0, "wins": defaultdict(int), "wrong": defaultdict(int), "cost": defaultdict(float), "secs": defaultdict(float)})
+    for it in items:
+        k = kinds[str(it.get("kind"))]
+        k["n"] += 1
+        if it.get("winner"):
+            k["wins"][str(it["winner"])[7:]] += 1
+        for a in it.get("answers") or []:
+            m = str(a.get("model"))[7:]
+            k["wrong"][m] += a.get("facts_wrong") or 0
+            k["cost"][m] += a.get("cost") or 0
+            k["secs"][m] += a.get("seconds") or 0
+    out["by_kind"] = {name: {"questions": v["n"], "judge": dict(v["wins"]), "wrong_facts": dict(v["wrong"]),
+                             "avg_cost": {m: round(c / v["n"], 4) for m, c in v["cost"].items()},
+                             "avg_seconds": {m: round(t / v["n"], 1) for m, t in v["secs"].items()}} for name, v in sorted(kinds.items())}
     return out
 
 
