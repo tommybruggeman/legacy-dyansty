@@ -167,3 +167,74 @@ def test_watcher_rescores_from_our_live_lines_every_pass(monkeypatch):
     w.tick()
     w.tick()
     assert len(calls) == 2 and calls[0][1:] == ("L", "S", 2026)
+
+
+def test_watcher_holds_odds_only_changes_but_sends_score_moves_at_once(monkeypatch):
+    first, drift, scored = _result(my_points=15.2), _result(my_points=15.2), _result(my_points=21.2)
+    drift["win_chance"] = [66, 34]  # only the odds moved
+    results = [first, drift, scored]
+    monkeypatch.setattr(watcher, "league_ctx", lambda client, lid: {})
+    monkeypatch.setattr(watcher, "team_rows", lambda client, lid: [])
+    monkeypatch.setattr(watcher.box_score, "game", lambda *a, **k: results.pop(0))
+    db, push = _DB([_row()]), _Push()
+    w = watcher.Watcher(db, push)
+    w.tick(); w.tick()
+    assert len(push.sent) == 1  # odds drift within QUIET_GAP waits
+    w.tick()
+    assert len(push.sent) == 2 and push.sent[-1][2] == 10  # a score move goes out right away
+
+
+def test_run_wakes_early_when_new_lines_are_saved(monkeypatch):
+    import threading
+    import time as _time
+    ticks = []
+
+    class _W:
+        counts = {"updates": 0, "ends": 0, "gone": 0, "errors": 0}
+
+        def __init__(self, *a):
+            pass
+
+        def tick(self):
+            ticks.append(_time.time())
+            return 1
+
+    monkeypatch.setattr(watcher, "Watcher", _W)
+    monkeypatch.setattr(watcher, "MIN_GAP", 0.05)
+    wake = threading.Event()
+    stop = _time.time() + 0.6
+    t = threading.Thread(target=watcher.run, args=(None, None, stop, 30.0, wake))
+    t.start()
+    _time.sleep(0.2)
+    wake.set()  # the stats watcher saved new lines
+    t.join(2)
+    assert len(ticks) == 2 and ticks[1] - ticks[0] < 0.5  # without the wake the next pass waited 30 s
+
+
+def test_stats_watcher_wakes_the_lock_screen_loop_after_a_save(monkeypatch, tmp_path):
+    import threading
+    import types
+
+    from scripts import live_activity_watcher as law
+    from scripts import live_watcher as lw
+
+    wake = threading.Event()
+    monkeypatch.setattr(law, "start_background", lambda: wake)
+    monkeypatch.setenv("LIVE_ACTIVITY", "1")
+    monkeypatch.setenv("LIVE_FLAG", str(tmp_path / "live"))
+    monkeypatch.setenv("MAX_MINUTES", "0.002")
+    monkeypatch.setenv("SUPABASE_URL", "x")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "x")
+    monkeypatch.setitem(sys.modules, "supabase", types.SimpleNamespace(create_client=lambda *a: None))
+    seen = []
+
+    def tick(self):
+        self.counts["saves"] += 1
+        self.live_games = 3
+        seen.append(wake.is_set())
+        return 0.01
+
+    monkeypatch.setattr(lw.Watcher, "tick", tick)
+    lw.main()
+    assert len(seen) >= 2 and seen[1] is True  # the save in pass 1 woke the loop before pass 2
+    assert (tmp_path / "live").read_text() == "3"
