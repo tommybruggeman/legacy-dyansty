@@ -49,6 +49,15 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python -m scripts.prune_replays
 
+      - name: Judge the side-by-side model test (Sonnet vs Haiku on real questions, through 2026; numbers only)
+        continue-on-error: true
+        if: github.event.inputs.dry_run != 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -m league_ai.shadow_grade
+
       - name: Grade calls and update the playbook
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

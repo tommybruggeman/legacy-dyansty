@@ -125,7 +125,10 @@ def run_league_ai(*, request_context: Any, team: dict, question: str, history: l
     week_context = app_fo.live_context(session or app_session(request_context, team), fo, week_context)
     turn = runtime.chat_turn(client, owner, question=question, history=history, conversation_id=st.session_state.get(CONVERSATION_KEY),
                              pack=pack, tools=tools, on_event=on_event, week_context=week_context, **({"images": images} if images else {}),
-                             **({"assistant_extra": lambda: app_fo._saved_moves(session)} if session is not None else {}))
+                             **({"assistant_extra": lambda: app_fo._saved_moves(session)} if session is not None else {}),
+                             **({"shadow_tools": app_fo.shadow_tools(session, fo, question, lambda: st.session_state.get(CONVERSATION_KEY),
+                                                                     state=_cached_state(owner.league_id, owner.season, owner.user_id, epoch))}
+                                if session is not None else {}))
     turn.result.moves = app_fo.move_cards(session) if session is not None and turn.result.ok else []
     if session is not None and turn.result.ok:
         try:
