@@ -1261,6 +1261,17 @@ def _activity_data(client: Client, league_id: str, days: int) -> tuple[list[dict
     return cache.cached(("activity", league_id, days), 60, load)
 
 
+def _went_live_at(client: Client, league_id: str) -> str | None:
+    """When the league switched over to the app (None before it goes live, or before the go-live SQL)."""
+    def load() -> str | None:
+        try:
+            rows = (client.table("league_app_transactions").select("went_live_at").eq("league_id", league_id).limit(1).execute().data or [])
+        except Exception:
+            return None
+        return (rows[0] if rows else {}).get("went_live_at")
+    return cache.cached(("went_live_at", league_id), 300, load)
+
+
 @app.get("/commissioner/activity")
 def commissioner_activity(days: int = Query(30, ge=1, le=365), by: str = "day", tz: str | None = None, owner: str | None = None,
                           owner_auth: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any]:
@@ -1280,7 +1291,8 @@ def commissioner_activity_feed(request: Request, days: int = Query(60, ge=1, le=
     client, user = owner_auth
     ctx = _activity_viewer(client, user)
     rows, ai, owners = _activity_data(client, ctx["league_id"], days)
-    body, headers = usage_console.gz_json(usage_console.feed(rows, owners=owners, ai_rows=ai, days=days, tz=tz),
+    body, headers = usage_console.gz_json(usage_console.feed(rows, owners=owners, ai_rows=ai, days=days, tz=tz,
+                                                             switched_at=_went_live_at(client, ctx["league_id"])),
                                           request.headers.get("accept-encoding", ""))
     return Response(body, media_type="application/json", headers=headers)
 
