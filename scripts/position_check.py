@@ -49,14 +49,12 @@ def main() -> None:
         for r in client.table("nfl_players").select("sleeper_id,full_name,position,team").in_("sleeper_id", lst[i:i + 200]).execute().data or []:
             ours[str(r["sleeper_id"])] = r
 
+    # what the app and website show: the team-state read takes the position from player_universe
     shown = {}
-    try:
-        from services.team_roster_state import load_team_state
-        st = load_team_state(client, lid, season)
-        shown = {str(r.get("sleeper_player_id")): r.get("pos") for r in st.get("roster", [])}
-        print(f"Roster rows read: {len(shown)}")
-    except Exception as exc:
-        print(f"Roster rows unavailable with the service key ({type(exc).__name__}); comparing feeds only")
+    for i in range(0, len(lst), 200):
+        for r in client.table("player_universe").select("sleeper_id,pos").in_("sleeper_id", lst[i:i + 200]).execute().data or []:
+            shown[str(r["sleeper_id"])] = r.get("pos")
+    print(f"player_universe rows: {len(shown)}")
 
     try:
         sl = _get("https://api.sleeper.app/v1/players/nfl", 120)
