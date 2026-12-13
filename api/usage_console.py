@@ -95,7 +95,10 @@ class Data:
                 "pictures": self.frames[si], "path": self.path(si)[:12]}
 
 
-def feed(rows: list[dict[str, Any]], *, owners: dict[str, dict[str, Any]], ai_rows: list[dict[str, Any]], days: int, tz: str | None) -> dict[str, Any]:
+def feed(rows: list[dict[str, Any]], *, owners: dict[str, dict[str, Any]], ai_rows: list[dict[str, Any]], days: int, tz: str | None,
+         switched_at: Any = None) -> dict[str, Any]:
+    """switched_at: when the league went live in the app (league_app_transactions.went_live_at), so the console's
+    Who's active section can count from the switch-over. None before the switch."""
     data = Data(rows, owners=owners, tz=tz)
     index = {uid: i for i, uid in enumerate(data.ids)}
     labels: list[str] = []
@@ -119,7 +122,7 @@ def feed(rows: list[dict[str, Any]], *, owners: dict[str, dict[str, Any]], ai_ro
     summary = usage_stats.build(rows, owners=owners, ai_rows=ai_rows, days=days, tz=tz)
     owner_rows = {o["user_id"]: o for o in summary["owners"]}
     return {
-        "now": int(datetime.now(timezone.utc).timestamp()), "days": days, "tz": data.tz,
+        "now": int(datetime.now(timezone.utc).timestamp()), "days": days, "tz": data.tz, "switched_at": _unix(switched_at) or None,
         "owners": [data.names[uid] for uid in data.ids],
         "owner_info": [{k: (owner_rows.get(uid) or {}).get(k) for k in ("gm_questions", "gm_cost", "build", "device", "favorite_first_move")}
                        for uid in data.ids],
