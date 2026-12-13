@@ -12,10 +12,11 @@ export const initialsOf = (name: string) =>
   name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '•';
 
 export function Avatar({ uri, name, size = 24, me }: { uri?: string | null; name: string; size?: number; me?: boolean }) {
-  const [failed, setFailed] = useState(false);
+  // Remembers WHICH picture failed, so a new picture (a team changing its logo) gets its own try.
+  const [failed, setFailed] = useState<string | null>(null);
   const box = { width: size, height: size, borderRadius: size / 2 };
-  if (uri && !failed) {
-    return <Image source={{ uri }} style={[box, me && styles.meRing]} onError={() => setFailed(true)} />;
+  if (uri && failed !== uri) {
+    return <Image source={{ uri }} style={[box, me && styles.meRing]} onError={() => setFailed(uri)} />;
   }
   const tint = me ? colors.gold : OWNER_COLORS[[...name].reduce((s, c) => s + c.charCodeAt(0), 0) % OWNER_COLORS.length];
   return (

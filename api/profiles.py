@@ -12,15 +12,18 @@ from api import cache
 NAME_MAX = 40
 
 
+PROFILE_TTL = 15  # the server runs up to 3 copies and a save only clears its own, so the others catch up within this
+
+
 def by_team(client: Any, league_id: str) -> dict[str, dict[str, Any]]:
-    """league_team_id -> profile row, shared for a minute (Settings clears it on save)."""
+    """league_team_id -> profile row, shared for a few seconds (Settings clears it on save)."""
     def load() -> dict[str, dict[str, Any]]:
         try:
             rows = client.table("owner_profiles").select("*").eq("league_id", league_id).execute().data or []
         except Exception:  # table not created yet: everyone keeps the names and pictures they had
             return {}
         return {str(r["league_team_id"]): r for r in rows if r.get("league_team_id")}
-    return cache.cached(("profiles", league_id), 60, load)
+    return cache.cached(("profiles", league_id), PROFILE_TTL, load)
 
 
 def by_roster(client: Any, league_id: str) -> dict[int, dict[str, Any]]:
