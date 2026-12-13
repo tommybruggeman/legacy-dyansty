@@ -703,6 +703,21 @@ def tool_get_nfl_moves(data: NflData, days: int = 14, nfl_team: str | None = Non
             "note": "NFL team changes seen on the hourly ESPN roster check and Sleeper's daily player file; 'seen' is the date we first saw the move." if out
             else "No NFL team moves logged in that window."}
 
+LIVE_SOURCE = "our live status feed (team injury reports and inactives, checked every minute): the latest word on whether he plays"
+
+
+def with_live_status(report: Mapping[str, Any], live: Any) -> dict[str, Any]:
+    """ESPN's injury row (refreshed a few times a day) with its status replaced by our live feed's when they differ,
+    so a player ruled out after the last refresh reads Out (Tommy, 2026-12-13: the GM missed Swift being ruled out)."""
+    out = dict(report)
+    live = str(live or "").strip()
+    if live and live.lower() != str(out.get("status") or "").strip().lower():
+        out["earlier_status"] = out.get("status")
+        out["status"] = live
+        out["status_source"] = LIVE_SOURCE
+    return out
+
+
 def _profile_dict(data: NflData, p: dict[str, Any], include_market: bool = True) -> dict[str, Any]:
     out = {
         "sleeper_id": p.get("sleeper_id"),
@@ -731,9 +746,9 @@ def _profile_dict(data: NflData, p: dict[str, Any], include_market: bool = True)
             out["depth_chart"] = f"not set yet on his new team ({move['to_team']})" if move.get("to_team") else None
     injury = data.injury(p.get("sleeper_id"), p.get("full_name"))
     if injury:
-        out["injury_report"] = injury
+        out["injury_report"] = with_live_status(injury, p.get("injury_status"))
     elif p.get("injury_status"):
-        out["injury_report"] = {"status": p.get("injury_status"), "injury": out["injury_note"], "estimated_return": None, "source": "Sleeper only (not on ESPN's current report)"}
+        out["injury_report"] = {"status": p.get("injury_status"), "injury": out["injury_note"], "estimated_return": None, "source": LIVE_SOURCE}
     if injury or p.get("injury_status"):
         play = data.play_outlook(p)
         if play:
@@ -763,8 +778,8 @@ def tool_get_injury_report(data: NflData, name: str, position: str | None = None
         "name": p.get("full_name"),
         "position": p.get("position"),
         "nfl_team": p.get("team"),
-        "sleeper_status": {"status": p.get("injury_status"), "body_part": p.get("injury_body_part"), "note": p.get("injury_notes"), "nfl_status": p.get("status"), "as_of": str(p.get("refreshed_at") or "")[:16]},
-        "current": current or "not on ESPN's current injury report",
+        "status_now": {"status": p.get("injury_status") or "Healthy", "body_part": p.get("injury_body_part"), "note": p.get("injury_notes"), "nfl_status": p.get("status"), "source": LIVE_SOURCE},
+        "current": with_live_status(current, p.get("injury_status")) if current else "not on ESPN's current injury report",
         "practice_this_week": data.practice_this_week(p),
         "history": data.practice_history(p.get("sleeper_id"), p.get("gsis_id")),
         "how_to_read": "practice_this_week is this week's report day by day (DNP / Limited / Full) and is the best short-term signal: a DNP -> Limited -> Full trend means he's trending to play; "
@@ -772,7 +787,7 @@ def tool_get_injury_report(data: NflData, name: str, position: str | None = None
                        "chance_to_play_this_week is built from how often players with the same tag and practice actually played, nudged by the news, ESPN's return date and the usual recovery time.",
     }
     if p.get("injury_start_date") or p.get("practice_participation"):
-        out["sleeper_status"].update({"injury_since": p.get("injury_start_date"), "practice": p.get("practice_participation"), "practice_note": p.get("practice_description")})
+        out["status_now"].update({"injury_since": p.get("injury_start_date"), "practice": p.get("practice_participation"), "practice_note": p.get("practice_description")})
     play = data.play_outlook(p)
     if play:
         out["chance_to_play_this_week"] = {k: play[k] for k in ("chance_to_play", "verdict", "factors", "typical_time_missed") if play.get(k)}
@@ -795,7 +810,7 @@ def tool_get_return_outlook(data: NflData, name: str, position: str | None = Non
     espn = data._espn_row(p)
     injury = (ep or {}).get("injury") or io.injury_key((espn or {}).get("injury_type") or p.get("injury_body_part"))
     out: dict[str, Any] = {"name": p.get("full_name"), "position": pos, "nfl_team": p.get("team"), "week": week,
-                           "injury_now": {k: v for k, v in {"sleeper_status": p.get("injury_status") or p.get("status"), "body_part": injury, "espn_status": (espn or {}).get("status"),
+                           "injury_now": {k: v for k, v in {"status_now": p.get("injury_status") or p.get("status"), "body_part": injury, "espn_status": (espn or {}).get("status"),
                                                               "espn_detail": (espn or {}).get("detail"), "espn_estimated_return": (espn or {}).get("return_date"),
                                                               "latest_news": (espn or {}).get("short_comment"), "practice": p.get("practice_participation")}.items() if v}}
     if not ep:
