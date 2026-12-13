@@ -46,9 +46,34 @@ export default function Profile() {
       const path = `${data.team_id}/${Date.now()}.jpg`; // a new name each time, so phones don't show the old one
       const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
       if (upErr) throw upErr;
-      setPicture(supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl);
+      const url = supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+      setPicture(url);
+      // Saved right away: a new picture used to wait for the Save button, so going Back dropped it.
+      await savePicture(url);
     } catch (e: any) {
-      Alert.alert("Picture didn't upload", e?.message ?? 'Try again.');
+      Alert.alert("Picture didn't save", e?.message ?? 'Try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Saves just the picture (with the names as they are on screen) and shows it on every page.
+  const savePicture = async (url: string | null) => {
+    const saved = await apiSend<OwnerProfile>('POST', '/me/profile', {
+      display_name: form.display_name, team_name: form.team_name, team_abbr: form.team_abbr,
+      keep_picture: false, picture_url: url,
+    });
+    setForm({ ...form, picture_url: saved?.picture_url ?? url });
+    setPicture(undefined);
+    await clearApiCache();
+  };
+
+  const remove = async () => {
+    setBusy('upload');
+    try {
+      await savePicture(null);
+    } catch (e: any) {
+      Alert.alert("Didn't save", e?.message ?? 'Try again.');
     } finally {
       setBusy(null);
     }
@@ -80,7 +105,7 @@ export default function Profile() {
           {busy === 'upload' ? <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.gold} /> : null}
         </Pressable>
         <Pressable onPress={pick} disabled={!!busy} hitSlop={8}><Text style={styles.link}>Change picture</Text></Pressable>
-        {shown ? <Pressable onPress={() => setPicture(null)} hitSlop={8}><Text style={styles.muted}>Remove picture</Text></Pressable> : null}
+        {shown ? <Pressable onPress={remove} disabled={!!busy} hitSlop={8}><Text style={styles.muted}>Remove picture</Text></Pressable> : null}
       </View>
       <Card>
         <Field label="Team name" value={form.team_name} onChange={(v) => set({ team_name: v })} max={40} />
