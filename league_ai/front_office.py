@@ -177,8 +177,9 @@ def build_player_strengths(client: Any, state: Mapping[str, Any], season: int) -
         except Exception:
             pass
         try:
+            # ESPN's injury table only fills gaps: our live status feed (nfl_players.injury_status, every minute) is newer
             for r in client.table("nfl_injuries").select("sleeper_id, status").in_("sleeper_id", chunk).execute().data or []:
-                if r.get("status"):
+                if r.get("status") and str(r["sleeper_id"]) not in injuries:
                     injuries[str(r["sleeper_id"])] = str(r["status"])
         except Exception:
             pass
@@ -349,12 +350,14 @@ def brief_facts(client: Any, *, state: Mapping[str, Any], team_id: str, owner: s
     except Exception:
         sl = []
     seen = set()
+    live = {str(r["sleeper_id"]): r.get("injury_status") for r in sl if r.get("injury_status")}
     for r in inj:
         seen.add(r["sleeper_id"])
-        lines.append(f"- INJURY {r.get('player_name')}: {r.get('status')} · {r.get('side') or ''} {r.get('injury_type') or ''} · est. return {r.get('return_date') or 'unknown'} · {r.get('short_comment') or ''}")
+        status = live.get(str(r["sleeper_id"])) or r.get("status")   # our live feed beats ESPN's few-times-a-day table
+        lines.append(f"- INJURY {r.get('player_name')}: {status} · {r.get('side') or ''} {r.get('injury_type') or ''} · est. return {r.get('return_date') or 'unknown'} · {r.get('short_comment') or ''}")
     for r in sl:
         if r.get("injury_status") and r["sleeper_id"] not in seen:
-            lines.append(f"- INJURY {r.get('full_name')}: {r.get('injury_status')} ({r.get('injury_body_part') or 'unspecified'}), Sleeper only")
+            lines.append(f"- INJURY {r.get('full_name')}: {r.get('injury_status')} ({r.get('injury_body_part') or 'unspecified'})")
     if not any(l.startswith("- INJURY") for l in lines):
         lines.append("- INJURY none reported on this roster")
     if on_bye:
@@ -486,8 +489,14 @@ def data_brief(client: Any, *, state: Mapping[str, Any], team_id: str, owner: st
     seen: set[str] = set()
     rank = {"out": 0, "injured reserve": 0, "ir": 0, "pup": 0, "doubtful": 1, "questionable": 2}
     try:
+        live = {str(r["sleeper_id"]): r["injury_status"] for r in client.table("nfl_players").select("sleeper_id, injury_status").in_("sleeper_id", ids).execute().data or []
+                if r.get("injury_status")}
+    except Exception:
+        live = {}
+    try:
         for r in client.table("nfl_injuries").select("sleeper_id, player_name, status, injury_type, side, return_date").in_("sleeper_id", ids).execute().data or []:
             seen.add(str(r["sleeper_id"]))
+            r["status"] = live.get(str(r["sleeper_id"])) or r.get("status")   # our live feed beats ESPN's few-times-a-day table
             bits = [r.get("status") or "", " ".join(x for x in [r.get("side"), r.get("injury_type")] if x).strip().lower()]
             if r.get("return_date"):
                 bits.append(f"est. {_short_date(r['return_date'])}")

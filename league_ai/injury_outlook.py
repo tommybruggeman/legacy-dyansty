@@ -177,6 +177,10 @@ def play_chance(*, position: str | None, injury: str | None, official_status: st
     """
     pos = str(position or "").upper()
     official, sleeper, espn = norm_status(official_status), norm_status(sleeper_status), norm_status(espn_status)
+    # sleeper_status is our own live status feed (api.player_status, checked every minute), newer than the Friday report:
+    # a player downgraded after it (Questionable on Friday, ruled Out on Saturday or at inactives) counts as that.
+    if _overrides_official(sleeper, official, game_date):
+        official = sleeper
     status = official or sleeper or espn
     practice = norm_practice(official_practice) or norm_practice(sleeper_practice)
     signal = (comments or {}).get("lean")
@@ -230,6 +234,21 @@ def play_chance(*, position: str | None, injury: str | None, official_status: st
     p = round(min(0.99, max(0.01, p)), 2)
     verdict = "very likely" if p >= 0.85 else "likely" if p >= 0.65 else "coin flip" if p >= 0.4 else "unlikely" if p >= 0.15 else "very unlikely"
     return {"chance_to_play": _pct(p), "probability": p, "verdict": verdict, "factors": factors}
+
+
+SEVERITY = {"Questionable": 1, "Doubtful": 2, "Out": 3, "IR": 4, "PUP": 4, "Suspended": 4}
+FRESH_DAYS = 3  # with no official report on file yet, a live Out this close to kickoff is this game's status
+
+
+def _overrides_official(live: str, official: str, game_date: Any, today: date | None = None) -> bool:
+    """True when the live status is worse than this week's official tag (it came later), or there is no official tag yet
+    and the game is within FRESH_DAYS (so a live Out is this game's, not last week's leftover)."""
+    if SEVERITY.get(live, 0) < 2:
+        return False
+    if official:
+        return SEVERITY[live] > SEVERITY.get(official, 0)
+    gd = _day(game_date)
+    return bool(gd) and 0 <= (gd - (today or date.today())).days <= FRESH_DAYS
 
 
 def _nudge(p: float, delta: float) -> float:
