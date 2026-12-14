@@ -53,6 +53,8 @@ def main(argv: list[str]) -> int:
             same += off <= 0.05
             if off > 0.05:
                 worst.append(round(ours - line["espn_points"], 2))
+                ids = sorted(k for k, v in (line.get("raw") or {}).items() if v)
+                print(f"  miss {line['pos']} ours-espn {round(ours - line['espn_points'], 2)} stat ids {ids}")
         team_same = team_total = 0
         for r in rows:
             if r["matchup_id"] is None:

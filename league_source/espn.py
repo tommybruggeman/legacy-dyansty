@@ -467,6 +467,7 @@ def player_lines(raw: Mapping[str, Any], week: int, pid: Callable[[Mapping[str, 
                 if not p or not actual:
                     continue
                 pos = POSITION.get(int(player.get("defaultPositionId") or 0))
-                out[p] = {"pos": pos, "stats": stat_line(actual[0].get("stats") or {}, pos),
+                raw_stats = actual[0].get("stats") or {}
+                out[p] = {"pos": pos, "stats": stat_line(raw_stats, pos), "raw": {int(k): v for k, v in raw_stats.items()},
                           "espn_points": round(float(actual[0].get("appliedTotal") or 0), 2)}
     return out
