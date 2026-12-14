@@ -57,8 +57,7 @@ def create(sb: Any, svc: Any, uid: str, info: Mapping[str, Any], *, name: str, m
     lid = str(league["id"])
     sb.table("league_memberships").insert({"league_id": lid, "user_id": uid, "role": "commissioner"}).execute()
 
-    svc.rpc("create_outside_league_season_private", {"p_league_id": lid, "p_season": int(info["season"]),
-                                                      "p_source": source}).execute()
+    create_season(svc, lid, int(info["season"]), source)
     rows = [{"league_id": lid, "owner_name": t["owner_name"], "team_name": t["team_name"],
              "sleeper_roster_id": int(t["roster_id"])} for t in info["teams"]]
     teams = svc.table("league_teams").insert(rows).execute().data or []
@@ -87,6 +86,15 @@ def create(sb: Any, svc: Any, uid: str, info: Mapping[str, Any], *, name: str, m
                                                       on_conflict="source_id").execute()
         league_source.remember_cookies(source, clean)
     return league
+
+
+def create_season(svc: Any, league_id: str, season: int, source: str) -> None:
+    """The new league's first, active season (Sleeper league id or ESPN source id). Refused for a league with seasons."""
+    svc.rpc("create_new_league_season_private", {"p_league_id": league_id, "p_season": int(season), "p_source": str(source)}).execute()
+
+
+def has_live_contracts(svc: Any, league_id: str) -> bool:
+    return bool(svc.table("contract_agreements").select("id").eq("league_id", league_id).limit(1).execute().data)
 
 
 def is_espn_league(svc: Any, league_id: str) -> bool:

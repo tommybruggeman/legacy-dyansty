@@ -147,6 +147,7 @@ LONG_FG = (74, 201)  # 50+ (50-59 when the league also scores 60+), 60+
 LONG_MISS = (76, 203)
 DEFENSE_STATS = set(range(89, 137)) | {187, 205, 206}
 KICKER_STATS = set(range(74, 89)) | {198, 199, 200, 201, 202, 203}
+# 50-59 yard field goals made (198) and missed (200) are scored on their own; 199 is attempts
 CATCH_SLOTS = {"6": "bonus_rec_te", "2": "bonus_rec_rb", "4": "bonus_rec_wr"}
 # what each stat id means, for the list of rules we couldn't carry over
 LABEL = {5: "every 5 passing yards", 6: "every 10 passing yards", 7: "every 20 passing yards", 8: "every 25 passing yards",
@@ -192,8 +193,11 @@ def scoring_rules(items: Iterable[Mapping[str, Any]]) -> tuple[dict[str, float],
             if not any(lo for lo, v in RANGE_BONUS.items() if v[0] == sid and lo in by_id):
                 add(next(v[2] for v in RANGE_BONUS.values() if v[0] == sid), pts)
             continue
+        if sid in (198, 200):  # ESPN's 50-59 yard field goals made / missed
+            add("fgm_50_59" if sid == 198 else "fgmiss_50_59", pts)
+            continue
         if sid in LONG_FG or sid in LONG_MISS:
-            split = 201 in by_id if sid in LONG_FG else 203 in by_id
+            split = (201 in by_id or 198 in by_id) if sid in LONG_FG else (203 in by_id or 200 in by_id)
             made = sid in LONG_FG
             if sid in (74, 76):
                 add(("fgm_50_59" if split else "fgm_50p") if made else ("fgmiss_50_59" if split else "fgmiss_50p"), pts)
@@ -216,7 +220,14 @@ def scoring_rules(items: Iterable[Mapping[str, Any]]) -> tuple[dict[str, float],
         if slot is None and any(abs(v - pts) > 1e-9 for v in overrides.values()):
             missing.append(f"{LABEL.get(sid, keys[0].replace('_', ' '))}: a different value for some positions")
         for key in keys:
-            add(key, pts)
+            # several ESPN stats can feed one of our keys (an interception-return TD and a fumble-return TD are both a
+            # defensive TD): the key is worth that rule's points once, not their sum
+            if key in rules or not pts:
+                if key in rules and abs(rules[key] - pts) > 1e-9 and pts:
+                    missing.append(f"{LABEL.get(sid, f'ESPN stat {sid}')}: {pts:g} pts, but this app scores it with "
+                                   f"{key.replace('_', ' ')} at {rules[key]:g}")
+                continue
+            rules[key] = pts
     return rules, missing
 
 
@@ -238,12 +249,12 @@ def stat_line(stats: Mapping[Any, Any], position: str | None = None) -> dict[str
         line["fgm_30_39"] = s[80]  # under 40: our under-40 keys all carry ESPN's one weight, so any one bucket scores it
     if 82 in s:
         line["fgmiss_30_39"] = s[82]
-    if 74 in s or 201 in s:
-        line["fgm_50_59"], line["fgm_60p"] = s.get(74, 0.0), s.get(201, 0.0)
-        line["fgm_50p"] = line["fgm_50_59"] + line["fgm_60p"]
-    if 76 in s or 203 in s:
-        line["fgmiss_50_59"], line["fgmiss_60p"] = s.get(76, 0.0), s.get(203, 0.0)
-        line["fgmiss_50p"] = line["fgmiss_50_59"] + line["fgmiss_60p"]
+    for made, (all_id, mid_id, top_id) in (("fgm", (74, 198, 201)), ("fgmiss", (76, 200, 203))):
+        if all_id in s or mid_id in s or top_id in s:
+            top = s.get(top_id, 0.0)
+            mid = s[mid_id] if mid_id in s else max(0.0, s.get(all_id, 0.0) - top)
+            line[f"{made}_50_59"], line[f"{made}_60p"] = mid, top
+            line[f"{made}_50p"] = s[all_id] if all_id in s else mid + top
     if str(position or "").upper() == "DEF":
         line["def_td"] = s.get(93, 0.0) + s.get(103, 0.0) + s.get(104, 0.0)
         line["st_td"] = s.get(101, 0.0) + s.get(102, 0.0)

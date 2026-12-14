@@ -178,8 +178,10 @@ try:
     from services import espn_setup
     _svc = _sb_service()
     is_espn = espn_setup.is_espn_league(_svc, league_id)
+    # a brand-new league (Sleeper or ESPN) has no live contracts yet: the commit moves them in (finish below)
+    is_new_league = not espn_setup.has_live_contracts(_svc, league_id)
 except Exception:
-    _svc, is_espn = None, False
+    _svc, is_espn, is_new_league = None, False, False
 
 if is_espn:
     espn_teams = (_svc.table("league_teams").select("owner_name,team_name,sleeper_roster_id").eq("league_id", league_id)
@@ -263,7 +265,7 @@ if commit_clicked:
                     on_conflict="league_id,owner_name",
                 ).execute()
 
-            if is_espn:  # move the contracts into the live contract tables, as was done once for Legacy
+            if is_new_league:  # move the contracts into the live contract tables, as was done once for Legacy
                 espn_setup.finish(_svc, league_id)
 
             (

@@ -34,6 +34,8 @@ SCORING = [
     {"statId": 80, "points": 3}, {"statId": 77, "points": 4}, {"statId": 74, "points": 5}, {"statId": 85, "points": -1},
     {"statId": 86, "points": 1},
     {"statId": 6, "points": 1},                                          # every 10 passing yards: can't carry over
+    {"statId": 103, "points": 6}, {"statId": 104, "points": 6},          # two ESPN stats, one of our keys (def_td)
+    {"statId": 101, "points": 6}, {"statId": 102, "points": 6},
 ]
 
 
@@ -71,8 +73,8 @@ def week_raw(week: int = 13) -> dict[str, Any]:
                  "rosterForCurrentScoringPeriod": {"entries": [
                      entry(100, 0, "Q One", 1, pts=20.5, week=week, stats={"3": 300, "4": 2, "20": 1, "24": 10}),
                      entry(400, 6, "T One", 4, pts=13.0, week=week, stats={"53": 4, "42": 50, "43": 0}),
-                     entry(-16012, 16, "Chiefs D/ST", 16, 12, pts=8.0, week=week,
-                           stats={"89": 0, "92": 1, "95": 2, "99": 3, "120": 15}),
+                     entry(-16012, 16, "Chiefs D/ST", 16, 12, pts=14.0, week=week,
+                           stats={"89": 0, "92": 1, "95": 2, "99": 3, "120": 15, "103": 1}),
                      entry(500, 20, "Bench Guy", pts=4.0, week=week)]}},
         "away": {"teamId": 2, "totalPoints": 96.12, "pointsByScoringPeriod": {str(week): 96.12},
                  "rosterForCurrentScoringPeriod": {"entries": [entry(101, 0, pts=11.0, week=week)]}},
@@ -166,6 +168,14 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(rules["fgm_50p"], 5)
         self.assertEqual(rules["fgmiss"], -1)
         self.assertTrue(any("10 passing yards" in m for m in missing))
+        self.assertEqual(rules["def_td"], 6)                    # once, not 12
+        self.assertEqual(rules["st_td"], 6)
+
+    def test_fifty_to_fifty_nine(self):
+        rules, _ = espn.scoring_rules([{"statId": 198, "points": 5}, {"statId": 80, "points": 3}])
+        self.assertEqual(rules["fgm_50_59"], 5)
+        line = espn.stat_line({"198": 1, "199": 1, "74": 1, "75": 1, "80": 2}, "K")
+        self.assertEqual(engine.player_points(line, rules, "K"), 11)
 
     def test_our_engine_scores_what_espn_scores(self):
         """A stat line from ESPN, scored by our engine with the imported rules, gives ESPN's points."""
@@ -175,8 +185,8 @@ class ScoringTest(unittest.TestCase):
         self.assertAlmostEqual(engine.player_points(qb["stats"], rules, qb["pos"]), 21.0)
         te = lines["4866"]   # 4 catches x 1.5 + 50 yds 5 = 11
         self.assertAlmostEqual(engine.player_points(te["stats"], rules, te["pos"]), 11.0)
-        dst = lines["KC"]    # 15 allowed (14-17: 1) + 2 INT x2 + 3 sacks = 8
-        self.assertAlmostEqual(engine.player_points(dst["stats"], rules, dst["pos"]), 8.0)
+        dst = lines["KC"]    # 15 allowed (14-17: 1) + 2 INT x2 + 3 sacks + pick six 6 = 14
+        self.assertAlmostEqual(engine.player_points(dst["stats"], rules, dst["pos"]), 14.0)
 
     def test_sleeper_buckets_unchanged(self):
         """A Sleeper league's points-allowed buckets score as before (ESPN's overlapping ranges are ignored)."""

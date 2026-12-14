@@ -363,6 +363,21 @@ def create_league(name: str, sleeper_id: str | None, uid: str) -> dict:
     return league
 
 
+def add_first_season(league_id: str, sleeper_id: str, info: dict | None) -> None:
+    """A brand-new league's active season, linked to its Sleeper league, so the app can load it. Skipped quietly when
+    the league already has a season (nothing existing is ever changed)."""
+    try:
+        from auth import _sb_service
+        from services import espn_setup
+        svc = _sb_service()
+        if svc.table("league_seasons").select("id").eq("league_id", league_id).limit(1).execute().data:
+            return
+        season = int((info or {}).get("season") or time.strftime("%Y"))
+        espn_setup.create_season(svc, league_id, season, sleeper_id.strip())
+    except Exception as exc:
+        st.warning(f"League saved, but its season couldn't be set up yet: {exc}")
+
+
 def update_sleeper_id(league_id: str, sleeper_id: str):
     sb.table("leagues").update(
         {"sleeper_league_id": sleeper_id.strip()}
@@ -562,6 +577,8 @@ if not active_league:
 
                 with st.spinner("Creating your league portal..."):
                     league = create_league(name, sleeper_id or None, uid)
+                    if sleeper_id.strip():
+                        add_first_season(league["id"], sleeper_id, info)
 
                 st.success(f"Created {league['name']}.")
                 time.sleep(0.6)
@@ -631,6 +648,7 @@ if not active_league.get("sleeper_league_id"):
 
             with st.spinner("Saving Sleeper connection..."):
                 update_sleeper_id(active_league["id"], sleeper_id)
+                add_first_season(active_league["id"], sleeper_id, info)
 
             st.success(f"Connected to {info.get('name', 'Sleeper league')}.")
             time.sleep(0.7)

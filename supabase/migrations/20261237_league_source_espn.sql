@@ -32,13 +32,13 @@ $$;
 revoke all on function public.league_source_cookies_authenticated(uuid) from public, anon;
 grant execute on function public.league_source_cookies_authenticated(uuid) to authenticated;
 
--- The first (active) season of a brand-new league set up from ESPN. Service key only (League Setup calls it after
--- checking the signed-in commissioner). Refuses a league that already has a season, so it can never touch Legacy.
-create or replace function public.create_outside_league_season_private(p_league_id uuid, p_season int, p_source text)
+-- The first (active) season of a brand-new league from League Setup (a Sleeper league id, or an ESPN source id).
+-- Service key only. Refuses a league that already has a season, so it can never touch an existing league.
+create or replace function public.create_new_league_season_private(p_league_id uuid, p_season int, p_source text)
 returns uuid language plpgsql security definer set search_path = pg_catalog, public as $$
 declare sid uuid;
 begin
-  if p_source !~ '^espn-[a-j]+-[a-j]{4}$' then raise exception 'not an outside league source id'; end if;
+  if p_source !~ '^(espn-[a-j]+-[a-j]{4}|[0-9]+)$' then raise exception 'not a league source id'; end if;
   if exists (select 1 from public.league_seasons where league_id = p_league_id) then
     raise exception 'league already has seasons';
   end if;
@@ -46,7 +46,7 @@ begin
   values (p_league_id, p_season, p_source, true, 'active') returning id into sid;
   return sid;
 end $$;
-revoke all on function public.create_outside_league_season_private(uuid, int, text) from public, anon, authenticated;
-grant execute on function public.create_outside_league_season_private(uuid, int, text) to service_role;
+revoke all on function public.create_new_league_season_private(uuid, int, text) from public, anon, authenticated;
+grant execute on function public.create_new_league_season_private(uuid, int, text) to service_role;
 
 commit;
