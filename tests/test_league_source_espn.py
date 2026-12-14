@@ -355,3 +355,11 @@ class OwnerMatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TradeFitPerLeagueTest(unittest.TestCase):
+    def test_leagues_with_no_shared_owners_fit_apart(self):
+        from league_ai.learning_job import league_groups
+        groups = league_groups({"legacy-2026": {"ann", "bob"}, "legacy-2025": {"bob", "cy"}, "test": {"ann"},
+                                "brotherhood": {"dee", "eve"}, "empty": set()})
+        self.assertEqual(groups, [["brotherhood"], ["empty"], ["legacy-2025", "legacy-2026", "test"]])
