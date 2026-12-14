@@ -369,6 +369,90 @@ def update_sleeper_id(league_id: str, sleeper_id: str):
     ).eq("id", league_id).execute()
 
 
+def render_espn_setup(uid: str):
+    """League Setup > ESPN: league id (+ cookies for a private league), a preview of what comes over, then create.
+    The contract import after this is the same as Sleeper's."""
+    from auth import _sb_service
+    from league_source.espn import EspnError
+    from services import espn_setup
+
+    st.caption(
+        "Find the league id in your ESPN league's web address (leagueId=...). Owners keep setting lineups and making "
+        "moves on ESPN; the app reads them, and scoring, standings and the GM run on our own rules from Settings."
+    )
+    with st.form("espn_lookup_form"):
+        espn_id = st.text_input("ESPN league ID", placeholder="e.g. 1086064")
+        season = st.number_input("Season", min_value=2018, max_value=2100, value=int(time.strftime("%Y")) if int(time.strftime("%m")) >= 3 else int(time.strftime("%Y")) - 1, step=1)
+        with st.expander("Private league? Add your ESPN cookies"):
+            st.caption(
+                "On espn.com, signed in, open your browser's developer tools > Application/Storage > Cookies and copy "
+                "espn_s2 and SWID. Only the server reads them, only to read this league."
+            )
+            espn_s2 = st.text_input("espn_s2", type="password")
+            swid = st.text_input("SWID", placeholder="{XXXXXXXX-XXXX-...}")
+        looked_up = st.form_submit_button("Find my ESPN league", use_container_width=True)
+
+    cookies = {"espn_s2": (espn_s2 or "").strip(), "SWID": (swid or "").strip()}
+    if looked_up:
+        try:
+            with st.spinner("Reading your ESPN league..."):
+                st.session_state["espn_preview"] = espn_setup.preview(espn_id, int(season), cookies)
+                st.session_state["espn_cookies"] = cookies
+        except EspnError as exc:
+            st.session_state.pop("espn_preview", None)
+            st.error(str(exc))
+            return
+        except Exception as exc:
+            st.session_state.pop("espn_preview", None)
+            st.error(f"Could not read that ESPN league: {exc}")
+            return
+
+    info = st.session_state.get("espn_preview")
+    if not info:
+        return
+
+    st.success(f"Found {info['name']}: {len(info['teams'])} teams, {info['season']} season.")
+    st.dataframe(
+        [{"Team": t["team_name"], "Owner": t["owner_name"]} for t in info["teams"]],
+        use_container_width=True, hide_index=True,
+    )
+    starters = [p for p in info["roster_positions"] if p != "BN"]
+    st.caption(
+        f"Lineup: {', '.join(starters)} + {info['roster_positions'].count('BN')} bench. "
+        f"Playoffs: {info['playoffs']['playoff_teams']} teams from week {info['playoffs']['playoff_week_start']}. "
+        f"Scoring rules carried over: {len(info['scoring'])}."
+    )
+    if info["scoring_missing"]:
+        st.warning("These ESPN scoring rules don't carry over yet. Set them in Settings > Scoring after setup: "
+                   + "; ".join(info["scoring_missing"]))
+    if info["players_unmatched"]:
+        st.info(f"{info['players_unmatched']} of {info['players']} rostered players couldn't be matched to our player list yet.")
+
+    with st.form("espn_create_form"):
+        name = st.text_input("League name", value=info["name"])
+        team_labels = {f"{t['team_name']} ({t['owner_name']})": t["roster_id"] for t in info["teams"]}
+        mine = st.selectbox("Which team is yours?", ["I don't have a team"] + list(team_labels))
+        cap = st.number_input("Salary cap ($)", min_value=0.0, value=225.0, step=5.0)
+        create = st.form_submit_button("Create League", use_container_width=True)
+
+    if create:
+        try:
+            with st.spinner("Creating your league portal..."):
+                league = espn_setup.create(
+                    sb, _sb_service(), uid, info, name=name, my_roster_id=team_labels.get(mine),
+                    salary_cap=cap, cookies=st.session_state.get("espn_cookies"),
+                )
+            st.session_state["active_league_id"] = league["id"]
+            st.session_state["role"] = "commissioner"
+            for key in ("espn_preview", "espn_cookies", "setup_new_league"):
+                st.session_state.pop(key, None)
+            st.success(f"Created {league['name']}.")
+            time.sleep(0.6)
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not create league: {exc}")
+
+
 def go_to_app():
     st.session_state["app_mode"] = "app"
     st.switch_page(APP_PAGE)
@@ -407,7 +491,14 @@ pending_invites = get_pending_invites(user_email)
 
 active_league_id = st.session_state.get("active_league_id")
 
-if not active_league_id and leagues:
+# "Set up another league" (Settings): show the create form even though this person already has a league.
+if st.session_state.get("setup_new_league"):
+    active_league_id = None
+    leagues_for_pick: list[dict] = []
+else:
+    leagues_for_pick = leagues
+
+if not active_league_id and leagues_for_pick:
     latest = sorted(leagues, key=lambda x: x.get("created_at", ""), reverse=True)[0]
     active_league_id = latest["id"]
     st.session_state["active_league_id"] = active_league_id
@@ -443,6 +534,12 @@ if not active_league:
     with tab_create:
         st.markdown("### Create your league as commissioner")
         st.caption("Use this if you are setting up the league for everyone else.")
+
+        platform = st.radio("Where is your league hosted today?", ["Sleeper", "ESPN"], horizontal=True, key="setup_platform")
+
+        if platform == "ESPN":
+            render_espn_setup(uid)
+            st.stop()
 
         with st.form("create_league_form"):
             name = st.text_input("League name", placeholder="League Name")
@@ -491,6 +588,16 @@ if not active_league:
             st.rerun()
 
     st.divider()
+
+    if st.session_state.get("setup_new_league"):
+        if st.button("Cancel and go back to my league", use_container_width=True):
+            st.session_state.pop("setup_new_league", None)
+            back = st.session_state.pop("setup_previous_league", None)
+            if back:
+                st.session_state["active_league_id"] = back
+                st.session_state["role"] = role_by_league.get(back, "member")
+            go_to_app()
+        st.stop()
 
     if st.button("Sign out", use_container_width=True):
         sign_out()
@@ -551,7 +658,7 @@ slot.markdown(
     <div class="verify-shell">
         <div class="verify-spinner"></div>
         <h2>Verifying league</h2>
-        <p class="muted">Checking Sleeper access for {active_league["name"]}...</p>
+        <p class="muted">Checking league access for {active_league["name"]}...</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -597,7 +704,7 @@ slot.markdown(
     <div class="verify-shell">
         <div class="verify-check">✓</div>
         <h2>League verified</h2>
-        <p class="muted">Connected to {info.get("name", "Sleeper league")}.</p>
+        <p class="muted">Connected to {info.get("name", "your league")}.</p>
     </div>
     """,
     unsafe_allow_html=True,

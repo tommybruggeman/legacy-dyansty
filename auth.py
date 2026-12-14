@@ -13,6 +13,11 @@ from typing import Any
 import streamlit as st
 from supabase import create_client
 
+import league_source
+
+# Leagues set up from ESPN answer the website's Sleeper reads (league_source); Sleeper leagues are untouched.
+league_source.install_requests_hook()
+
 # ============================================================
 # Safe .env loader
 # Does NOT require python-dotenv

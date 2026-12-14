@@ -1,0 +1,69 @@
+"""Check an ESPN league import end to end, read only: python -m scripts.espn_league_check <ESPN league id> [season] [weeks]
+
+Reads a public ESPN league (or a private one with ESPN_S2 / ESPN_SWID set) through league_source exactly as the app
+does, and prints numbers only (no names): teams, lineup slots, how many rostered players map to our player ids, how
+many starters fill, and whether our scoring engine with the imported rules gives ESPN's points, player by player and
+team by team, on recent finished weeks. Saves nothing.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from collections import Counter
+
+import league_source
+from league_source import espn
+from scoring import engine
+
+
+def main(argv: list[str]) -> int:
+    league_id = argv[0] if argv else "1086064"
+    season = int(argv[1]) if len(argv) > 1 else 2026
+    weeks = int(argv[2]) if len(argv) > 2 else 3
+    sid = espn.source_id(league_id, season)
+    league_source.remember_cookies(sid, {"espn_s2": os.getenv("ESPN_S2", ""), "SWID": os.getenv("ESPN_SWID", "")})
+
+    info = league_source.answer(f"league/{sid}")
+    users = league_source.answer(f"league/{sid}/users")
+    rosters = league_source.answer(f"league/{sid}/rosters")
+    raw = league_source.raw_league(sid)
+    rules, missing = espn.scoring_rules(((raw.get("settings") or {}).get("scoringSettings") or {}).get("scoringItems") or [])
+    entries = [e for t in raw.get("teams") or [] for e in ((t.get("roster") or {}).get("entries") or [])]
+    pid = league_source.player_id()
+    unmapped = Counter(espn.POSITION.get(int(((e.get("playerPoolEntry") or {}).get("player") or {}).get("defaultPositionId") or 0), "?")
+                       for e in entries if not pid(e))
+    print(f"teams {len(rosters)} users {len(users)} slots {info['roster_positions']}")
+    print(f"playoffs from week {info['settings']['playoff_week_start']}, {info['settings']['playoff_teams']} teams; latest week {info['settings']['leg']}")
+    print(f"scoring rules carried {len(rules)}, not carried {len(missing)}: {missing}")
+    print(f"rostered players {len(entries)}, mapped {len(entries) - sum(unmapped.values())}, unmapped by position {dict(unmapped)}")
+    empty = sum(s == "0" for r in rosters for s in r["starters"])
+    print(f"current starters: {sum(len(r['starters']) for r in rosters)} slots, {empty} empty")
+
+    latest = int(info["settings"]["leg"] or 0)
+    for week in range(max(1, latest - weeks), latest):
+        raw_week = league_source.raw_week(sid, week)
+        rows = league_source.answer(f"league/{sid}/matchups/{week}")
+        lines = espn.player_lines(raw_week, week, pid)
+        same = total = 0
+        worst: list[float] = []
+        for p, line in lines.items():
+            ours = engine.player_points(line["stats"], rules, line["pos"])
+            total += 1
+            off = abs(ours - line["espn_points"])
+            same += off <= 0.05
+            if off > 0.05:
+                worst.append(round(ours - line["espn_points"], 2))
+        team_same = team_total = 0
+        for r in rows:
+            if r["matchup_id"] is None:
+                continue
+            ours = round(sum(engine.player_points(lines[s]["stats"], rules, lines[s]["pos"]) for s in r["starters"] if s in lines), 2)
+            team_total += 1
+            team_same += abs(ours - r["points"]) <= 0.05
+        print(f"week {week}: players scored like ESPN {same}/{total}; team totals like ESPN {team_same}/{team_total}; "
+              f"misses (ours - ESPN) {sorted(worst)[:12]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

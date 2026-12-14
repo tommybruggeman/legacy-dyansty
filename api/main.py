@@ -16,6 +16,8 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from supabase import Client, create_client
 
+import league_source
+
 from api import box_score as box_score_mod
 from api import account, demo, usage_log
 from league_ai import screenshots
@@ -155,6 +157,8 @@ def _resolve_team(client: Client, user: Any) -> dict[str, Any]:
 def _my_leagues(client: Client, user: Any) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], str | None]:
     """(my memberships, league id -> league row, the league I picked in Settings or None)."""
     rows = client.table("league_memberships").select("*").eq("user_id", user.id).execute().data or []
+    # oldest membership first, so someone in two real leagues opens their first one until they pick in Settings
+    rows = sorted(rows, key=lambda m: str(m.get("created_at") or ""))
     ids = sorted({str(m["league_id"]) for m in rows if m.get("league_id")})
     try:
         leagues = {str(l["id"]): l for l in (client.table("leagues").select("*").in_("id", ids).execute().data or [])} if ids else {}
@@ -204,6 +208,7 @@ def _league_context(client: Client, user: Any) -> tuple[str, dict[int, str], int
 def _sync_own_league(client: Client, league_id: str, sleeper_id: str) -> None:
     """Refresh the app's own scores (live watcher overlay, or the weeks the app runs itself) before any page reads
     matchups. Shared and cached 5 s in api.own_league, so pages like Matchups and Standings never show a frozen copy."""
+    league_source.load_cookies_as_member(client, league_id, sleeper_id)  # a private ESPN league's cookies (members only)
     projections.remember_league(client, league_id, sleeper_id)  # projections and ranks score with our saved rules
     try:
         season = cache.cached(("season", league_id), 600, lambda: SeasonResolver(client).get_active_season(league_id))

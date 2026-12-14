@@ -171,6 +171,34 @@ with st.container(border=True):
 
 st.write("")
 
+# A league set up from ESPN already has its teams: line the spreadsheet's owner names up with them first.
+espn_owner_map: dict[str, str] = {}
+try:
+    from auth import _sb_service
+    from services import espn_setup
+    _svc = _sb_service()
+    is_espn = espn_setup.is_espn_league(_svc, league_id)
+except Exception:
+    _svc, is_espn = None, False
+
+if is_espn:
+    espn_teams = (_svc.table("league_teams").select("owner_name,team_name,sleeper_roster_id").eq("league_id", league_id)
+                  .order("sleeper_roster_id").execute().data or [])
+    guesses = espn_setup.owner_matches([t for t in teams if t != "Unknown"], espn_teams)
+    labels = {f"{t['team_name']} ({t['owner_name']})": t["owner_name"] for t in espn_teams}
+    by_owner = {v: k for k, v in labels.items()}
+    with st.container(border=True):
+        st.subheader("Match owners to ESPN teams")
+        st.caption("Each owner name in your spreadsheet goes to one ESPN team. Check the guesses.")
+        for owner in [t for t in teams if t != "Unknown"]:
+            options = list(labels)
+            guess = by_owner.get(guesses.get(owner) or "")
+            pick = st.selectbox(owner, options, index=options.index(guess) if guess in options else 0, key=f"espn_owner_{owner}")
+            espn_owner_map[owner] = labels[pick]
+        if len(set(espn_owner_map.values())) < len(espn_owner_map):
+            st.warning("Two spreadsheet owners point at the same ESPN team. Fix that before finalizing.")
+    st.write("")
+
 with st.container(border=True):
     st.subheader("Finalize")
     st.caption("This will save these contracts as the active contracts for this league.")
@@ -183,6 +211,7 @@ with st.container(border=True):
 
     commit_clicked = st.button(
         "Finalize Contract Import",
+        disabled=bool(is_espn and len(set(espn_owner_map.values())) < len(espn_owner_map)),
         type="primary",
         use_container_width=True,
     )
@@ -202,7 +231,7 @@ if commit_clicked:
                         "sleeper_player_id": r.get("resolved_sleeper_player_id"),
                         "player_name": r.get("player_name"),
                         "player_position": r.get("player_position"),
-                        "owner_name": r.get("owner_name"),
+                        "owner_name": espn_owner_map.get(r.get("owner_name"), r.get("owner_name")),
                         "contract_years_left": r.get("years_left"),
                         "contract_total_years": r.get("original_contract_years"),
                         "salary": r.get("player_salary_current_year"),
@@ -218,7 +247,7 @@ if commit_clicked:
 
             team_rows = []
 
-            for owner_name in teams:
+            for owner_name in ([] if is_espn else teams):  # ESPN leagues already have one team per ESPN team
                 if owner_name and owner_name != "Unknown":
                     team_rows.append(
                         {
@@ -233,6 +262,9 @@ if commit_clicked:
                     team_rows,
                     on_conflict="league_id,owner_name",
                 ).execute()
+
+            if is_espn:  # move the contracts into the live contract tables, as was done once for Legacy
+                espn_setup.finish(_svc, league_id)
 
             (
                 sb.table("contract_import_staging")
