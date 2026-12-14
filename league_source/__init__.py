@@ -25,6 +25,7 @@ SLEEPER_BASE = "https://api.sleeper.app/v1/"
 # Views read in one call for league / users / rosters, and per week for matchups.
 BASE_VIEWS = ("mTeam", "mRoster", "mSettings", "mStatus")
 WEEK_VIEWS = ("mMatchupScore", "mBoxscore", "mSettings", "mTeam")
+HISTORY_VIEWS = ("mTeam", "mSettings", "mStatus", "mDraftDetail")
 BASE_TTL = 60          # who holds whom and who starts: a minute behind ESPN at most
 LIVE_WEEK_TTL = 60
 DONE_WEEK_TTL = 3600
@@ -47,7 +48,7 @@ def is_outside(source: Any) -> bool:
 def handles(path_or_url: str) -> bool:
     """Is this Sleeper path (or full Sleeper URL) about a league we answer ourselves?"""
     parts = _parts(path_or_url)
-    return len(parts) > 1 and parts[0] == "league" and is_outside(parts[1])
+    return len(parts) > 1 and parts[0] in ("league", "draft") and is_outside(parts[1])
 
 
 def _parts(path_or_url: str) -> list[str]:
@@ -59,14 +60,19 @@ def _parts(path_or_url: str) -> list[str]:
 
 # ---- Cookies for private leagues -------------------------------------------------------------------------------------
 
+def _family(source: str) -> str:
+    """Cookies belong to the ESPN account, so every season of one ESPN league shares them: key by "espn-<league>"."""
+    return str(source).rsplit("-", 1)[0] if is_outside(source) else str(source)
+
+
 def remember_cookies(source: str, cookies: Mapping[str, str] | None) -> None:
     """Keep a private league's cookies in memory (the server learns them per request from a member-only read)."""
     clean = {k: str(v) for k, v in (cookies or {}).items() if v}
-    _cookies[source] = (time.monotonic() + COOKIE_TTL, clean)
+    _cookies[_family(source)] = (time.monotonic() + COOKIE_TTL, clean)
 
 
 def known_cookies(source: str) -> dict[str, str] | None:
-    hit = _cookies.get(source)
+    hit = _cookies.get(_family(source))
     return hit[1] if hit and hit[0] > time.monotonic() else None
 
 
@@ -77,7 +83,8 @@ def _service_cookies(source: str) -> dict[str, str]:
         return {}
     try:
         r = _http_get(f"{url}/rest/v1/league_source_credentials", timeout=15,
-                         params={"source_id": f"eq.{source}", "select": "espn_s2,swid"},
+                         params={"source_id": f"like.{_family(source)}-*", "select": "espn_s2,swid",
+                                 "order": "updated_at.desc", "limit": "1"},
                          headers={"apikey": key, "Authorization": f"Bearer {key}"})
         rows = r.json() if r.ok else []
     except Exception:
@@ -156,6 +163,21 @@ def raw_league(source: str) -> dict[str, Any]:
         league_id, season, BASE_VIEWS, cookies=cookies_for(source), get=get))
 
 
+def raw_history(source: str) -> dict[str, Any]:
+    """Final ranks, settings and the draft (a finished season's never change, so they're kept an hour)."""
+    league_id, season = espn.parse_source_id(source)
+    return _cached(("history", source), DONE_WEEK_TTL, lambda: espn.fetch(
+        league_id, season, HISTORY_VIEWS, cookies=cookies_for(source), get=get))
+
+
+def raw_transactions(source: str, week: int) -> dict[str, Any]:
+    league_id, season = espn.parse_source_id(source)
+    latest = int(((raw_league(source).get("status") or {}).get("latestScoringPeriod")) or 0)
+    ttl = DONE_WEEK_TTL if week < latest else LIVE_WEEK_TTL
+    return _cached(("tx", source, week), ttl, lambda: espn.fetch(
+        league_id, season, ("mTransactions2",), scoring_period=week, cookies=cookies_for(source), get=get))
+
+
 def raw_week(source: str, week: int) -> dict[str, Any]:
     league_id, season = espn.parse_source_id(source)
     latest = int(((raw_league(source).get("status") or {}).get("latestScoringPeriod")) or 0)
@@ -168,6 +190,9 @@ def answer(path_or_url: str) -> Any:
     """The Sleeper-shaped answer for a league path under an outside source id."""
     parts = _parts(path_or_url)
     source, rest = parts[1], parts[2:]
+    if parts[0] == "draft":  # draft/<id>/picks: an ESPN season's draft id is its source id
+        return espn.draft_picks(raw_history(source), player_id()) if rest[:1] == ["picks"] else (
+            (espn.drafts(raw_history(source), source) or [{}])[0] if not rest else [])
     if not rest:
         return espn.league(raw_league(source), source)
     head = rest[0]
@@ -184,9 +209,20 @@ def answer(path_or_url: str) -> Any:
             return []
         positions = espn.roster_positions(((base.get("settings") or {}).get("rosterSettings") or {}).get("lineupSlotCounts") or {})
         return espn.matchups(raw_week(source, week), week, player_id(), positions)
-    # Transactions, traded picks, drafts and Sleeper's brackets: none from outside. Brackets are ours anyway
-    # (api/playoffs.py); moves made on ESPN show up as roster changes.
-    return {} if head in {"draft"} else []
+    if head == "transactions" and len(rest) > 1 and rest[1].isdigit():
+        week = int(rest[1])
+        latest = int(((raw_league(source).get("status") or {}).get("latestScoringPeriod")) or 0)
+        if week < 1 or (latest and week > latest):
+            return []
+        return espn.transactions(raw_transactions(source, week), week, player_id())
+    if head == "drafts":
+        return espn.drafts(raw_history(source), source)
+    if head == "winners_bracket":
+        # Final places for History once ESPN has them. While the season runs the app's own bracket (api/playoffs) is
+        # what every page shows.
+        return espn.winners_bracket(raw_history(source))
+    # Traded future picks and the consolation bracket: not carried over from outside.
+    return []
 
 
 def clear() -> None:

@@ -64,7 +64,38 @@ def main(argv: list[str]) -> int:
             team_same += abs(ours - r["points"]) <= 0.05
         print(f"week {week}: players scored like ESPN {same}/{total}; team totals like ESPN {team_same}/{team_total}; "
               f"misses (ours - ESPN) {sorted(worst)[:12]}")
+    history(sid)
     return 0
+
+
+def history(sid: str) -> None:
+    """What League History would build for this league, through the same Sleeper-shaped reads the History job uses
+    (pipeline.league_history.run). Counts only: nothing is written."""
+    from pipeline.league_history import run
+    from pipeline.league_history.build import OwnerMap, build_draft_events, build_season_results, build_transaction_events, build_matchups
+    chain = run.league_chain(sid)
+    print(f"history: {len(chain)} season(s) reachable: {[c.get('season') for c in chain]}")
+    for sl in chain:
+        s = sl["league_id"]
+        users = run._get(f"{run.SLEEPER}/league/{s}/users") or []
+        rosters = run._get(f"{run.SLEEPER}/league/{s}/rosters") or []
+        owners = OwnerMap(users, rosters, [])
+        kinds: Counter = Counter()
+        games = 0
+        for week in range(1, run.MAX_WEEKS + 1):
+            txs = run._get(f"{run.SLEEPER}/league/{s}/transactions/{week}") or []
+            kinds.update(e["kind"] for e in build_transaction_events("check", int(sl["season"]), txs, owners, {}, {}))
+            ms = run._get(f"{run.SLEEPER}/league/{s}/matchups/{week}") or []
+            games += len(build_matchups("check", int(sl["season"]), week, ms, owners))
+        picks = 0
+        for d in run._get(f"{run.SLEEPER}/league/{s}/drafts") or []:
+            got = run._get(f"{run.SLEEPER}/draft/{d['draft_id']}/picks") or []
+            picks += len(build_draft_events("check", int(sl["season"]), d, got, owners, {}))
+            print(f"  {sl['season']} draft {d.get('type')}: {len(got)} picks, {sum(1 for p in got if p.get('player_id'))} players matched")
+        bracket = run._get(f"{run.SLEEPER}/league/{s}/winners_bracket") or []
+        places = build_season_results("check", int(sl["season"]), bracket, [], owners, {})
+        print(f"  {sl['season']}: moves {dict(kinds)}, matchup rows {games}, draft events {picks}, "
+              f"final places {len(places)} (champion known: {any(p['playoff_place'] == 1 for p in places)})")
 
 
 if __name__ == "__main__":

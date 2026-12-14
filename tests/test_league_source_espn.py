@@ -270,6 +270,80 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 401)
 
 
+class HistoryTest(unittest.TestCase):
+    def test_previous_season_chain(self):
+        raw = {**league_raw(), "status": {"previousSeasons": [2024, 2025]}}
+        sid = espn.source_id("4242", 2026)
+        self.assertEqual(espn.league(raw, sid)["previous_league_id"], espn.source_id("4242", 2025))
+        self.assertIsNone(espn.league(raw, espn.source_id("4242", 2024))["previous_league_id"])
+
+    def test_transactions(self):
+        raw = {"transactions": [
+            {"id": "a", "type": "FREEAGENT", "status": "EXECUTED", "scoringPeriodId": 5, "proposedDate": 1,
+             "items": [{"type": "ADD", "playerId": 200, "toTeamId": 1, "fromTeamId": 0},
+                       {"type": "DROP", "playerId": 500, "fromTeamId": 1, "toTeamId": 0}]},
+            {"id": "b", "type": "WAIVER", "status": "EXECUTED", "scoringPeriodId": 5, "bidAmount": 7, "processDate": 2,
+             "items": [{"type": "ADD", "playerId": 300, "toTeamId": 2, "fromTeamId": 0}]},
+            {"id": "c", "type": "ROSTER", "status": "EXECUTED", "scoringPeriodId": 5,
+             "items": [{"type": "LINEUP", "playerId": 100, "toTeamId": 0, "fromTeamId": 0}]},
+            {"id": "d", "type": "WAIVER", "status": "FAILED_ROSTERLIMIT", "scoringPeriodId": 5, "items": []},
+            {"id": "p", "type": "TRADE_PROPOSAL", "status": "ACCEPTED", "scoringPeriodId": 4,
+             "items": [{"type": "TRADE", "playerId": 100, "fromTeamId": 1, "toTeamId": 2},
+                       {"type": "TRADE", "playerId": 101, "fromTeamId": 2, "toTeamId": 1}]},
+            {"id": "t", "type": "TRADE_ACCEPT", "status": "EXECUTED", "scoringPeriodId": 5, "relatedTransactionId": "p", "items": []},
+            {"id": "u", "type": "TRADE_ACCEPT", "status": "EXECUTED", "scoringPeriodId": 5, "relatedTransactionId": "gone", "items": []},
+            {"id": "w", "type": "FREEAGENT", "status": "EXECUTED", "scoringPeriodId": 6,
+             "items": [{"type": "ADD", "playerId": 400, "toTeamId": 1, "fromTeamId": 0}]},
+        ]}
+        got = {t["transaction_id"]: t for t in espn.transactions(raw, 5, mapper())}
+        self.assertEqual(set(got), {"espn-a", "espn-b", "espn-t"})
+        self.assertEqual(got["espn-a"]["adds"], {"9509": 1})
+        self.assertEqual(got["espn-a"]["drops"], {"7564": 1})
+        self.assertEqual(got["espn-b"]["type"], "waiver")
+        self.assertEqual(got["espn-b"]["settings"], {"waiver_bid": 7})
+        self.assertEqual(got["espn-t"]["adds"], {"4984": 2, "6797": 1})
+        self.assertEqual(got["espn-t"]["roster_ids"], [1, 2])
+        # the History builder reads them as it reads Sleeper's
+        from pipeline.league_history.build import OwnerMap, build_transaction_events
+        owners = OwnerMap(espn.users(league_raw()), espn.rosters(league_raw(), mapper()))
+        events = build_transaction_events("L", 2026, list(got.values()), owners, {}, {})
+        self.assertEqual(sorted(e["kind"] for e in events), ["add", "drop", "trade", "trade", "waiver"])
+
+    def test_drafts_and_picks(self):
+        raw = {**league_raw(), "draftDetail": {"drafted": True, "completeDate": 5, "picks": [
+            {"overallPickNumber": 2, "roundId": 1, "roundPickNumber": 2, "teamId": 2, "playerId": 101},
+            {"overallPickNumber": 1, "roundId": 1, "roundPickNumber": 1, "teamId": 1, "playerId": 100},
+            {"overallPickNumber": 3, "roundId": 2, "roundPickNumber": 1, "teamId": 2, "playerId": 200, "bidAmount": 4}]}}
+        sid = espn.source_id("4242", 2026)
+        d = espn.drafts(raw, sid)
+        self.assertEqual(d[0]["draft_id"], sid)
+        self.assertEqual(d[0]["slot_to_roster_id"], {"1": 1, "2": 2})
+        picks = espn.draft_picks(raw, mapper())
+        self.assertEqual([p["player_id"] for p in picks], ["4984", "6797", "9509"])
+        self.assertEqual(picks[2]["metadata"], {"amount": "4"})
+        self.assertTrue(league_source.handles(f"https://api.sleeper.app/v1/draft/{sid}/picks"))
+        self.assertFalse(league_source.handles("draft/1234567/picks"))
+
+    def test_final_places(self):
+        raw = league_raw()
+        self.assertEqual(espn.winners_bracket(raw), [])  # season still going
+        for t, rank in zip(raw["teams"], (2, 1)):
+            t["rankCalculatedFinal"] = rank
+        bracket = espn.winners_bracket(raw)
+        self.assertEqual([(g["p"], g["w"], g["l"]) for g in bracket], [(1, 2, 1)])
+        from pipeline.league_history.build import OwnerMap, build_season_results
+        owners = OwnerMap(espn.users(raw), espn.rosters(raw, mapper()))
+        rows = build_season_results("L", 2025, bracket, [], owners, {})
+        self.assertEqual([(r["roster_id"], r["playoff_place"]) for r in rows], [(2, 1), (1, 2)])
+
+    def test_cookies_shared_by_seasons(self):
+        league_source.clear()
+        league_source.remember_cookies(espn.source_id("4242", 2026), {"espn_s2": "s2", "SWID": "{X}"})
+        self.assertEqual(league_source.known_cookies(espn.source_id("4242", 2024)), {"espn_s2": "s2", "SWID": "{X}"})
+        self.assertIsNone(league_source.known_cookies(espn.source_id("9999", 2026)))
+        league_source.clear()
+
+
 class OwnerMatchTest(unittest.TestCase):
     def test_owner_matches(self):
         from services.espn_setup import owner_matches

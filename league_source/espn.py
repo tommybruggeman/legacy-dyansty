@@ -357,7 +357,7 @@ def league(raw: Mapping[str, Any], source: str) -> dict[str, Any]:
     return {
         "league_id": source, "name": s.get("name") or "ESPN league", "season": str(raw.get("seasonId") or ""),
         "sport": "nfl", "status": "complete" if status.get("isExpired") else "in_season", "avatar": None,
-        "previous_league_id": None, "total_rosters": int(s.get("size") or len(raw.get("teams") or [])),
+        "previous_league_id": previous_source(raw, source), "total_rosters": int(s.get("size") or len(raw.get("teams") or [])),
         "roster_positions": roster_positions(slots), "scoring_settings": rules,
         "settings": {"playoff_week_start": pr["playoff_week_start"], "playoff_teams": pr["playoff_teams"],
                      "playoff_round_type": 0 if pr["playoff_round_weeks"] <= 1 else 2,
@@ -481,4 +481,113 @@ def player_lines(raw: Mapping[str, Any], week: int, pid: Callable[[Mapping[str, 
                 raw_stats = actual[0].get("stats") or {}
                 out[p] = {"pos": pos, "stats": stat_line(raw_stats, pos), "raw": {int(k): v for k, v in raw_stats.items()},
                           "espn_points": round(float(actual[0].get("appliedTotal") or 0), 2)}
+    return out
+
+
+# ---- History: earlier seasons, moves, drafts, final places ------------------------------------------------------------
+
+def previous_source(raw: Mapping[str, Any], source: str) -> str | None:
+    """Last season's source id, when ESPN lists that season for this league (Sleeper's previous_league_id)."""
+    try:
+        league_id, season = parse_source_id(source)
+    except ValueError:
+        return None
+    earlier = {int(s) for s in ((raw.get("status") or {}).get("previousSeasons") or []) if str(s).isdigit()}
+    return source_id(league_id, season - 1) if season - 1 in earlier else None
+
+
+_MOVE_TYPE = {"FREEAGENT": "free_agent", "WAIVER": "waiver", "ROSTER": "free_agent"}
+
+
+def transactions(raw: Mapping[str, Any], week: int, pid: Callable[[Mapping[str, Any]], str | None]) -> list[dict[str, Any]]:
+    """Sleeper's league/<id>/transactions/<week>, from ESPN's mTransactions2 view read for that scoring period.
+
+    Adds, drops and waiver claims carry over completely. Lineup-only moves are left out. A trade carries over when ESPN
+    shows what moved (the accepted proposal's items); ESPN's public list often shows only "trade accepted" with no
+    players, and those are left out rather than guessed.
+    """
+    txs = [t for t in raw.get("transactions") or [] if int(t.get("scoringPeriodId") or 0) == int(week)]
+    by_id = {t.get("id"): t for t in raw.get("transactions") or []}
+    out = []
+    for t in txs:
+        if t.get("status") != "EXECUTED":
+            continue
+        kind = str(t.get("type") or "")
+        when = int(t.get("processDate") or t.get("proposedDate") or 0)
+        base = {"transaction_id": f"espn-{t.get('id')}", "status": "complete", "leg": int(week), "created": when,
+                "status_updated": when, "draft_picks": [], "waiver_budget": [], "metadata": None}
+        if kind == "TRADE_ACCEPT":
+            items = [i for i in t.get("items") or [] if i.get("type") == "TRADE"]
+            if not items:
+                proposal = by_id.get(t.get("relatedTransactionId")) or {}
+                items = [i for i in proposal.get("items") or [] if i.get("type") == "TRADE"]
+            adds, drops, teams_in = {}, {}, set()
+            for i in items:
+                p = pid(i)
+                if not p:
+                    continue
+                adds[p], drops[p] = int(i["toTeamId"]), int(i["fromTeamId"])
+                teams_in |= {int(i["toTeamId"]), int(i["fromTeamId"])}
+            if adds:
+                out.append({**base, "type": "trade", "adds": adds, "drops": drops, "roster_ids": sorted(teams_in),
+                            "settings": None})
+            continue
+        if kind not in _MOVE_TYPE:
+            continue
+        adds = {p: int(i["toTeamId"]) for i in t.get("items") or [] if i.get("type") == "ADD" and (p := pid(i))}
+        drops = {p: int(i["fromTeamId"]) for i in t.get("items") or [] if i.get("type") == "DROP" and (p := pid(i))}
+        if not adds and not drops:
+            continue  # lineup moves only
+        bid = t.get("bidAmount") if kind == "WAIVER" else None
+        out.append({**base, "type": _MOVE_TYPE[kind], "adds": adds or None, "drops": drops or None,
+                    "roster_ids": sorted(set(adds.values()) | set(drops.values())),
+                    "settings": {"waiver_bid": bid} if bid is not None else None})
+    return out
+
+
+def drafts(raw: Mapping[str, Any], source: str) -> list[dict[str, Any]]:
+    """Sleeper's league/<id>/drafts: the season's one ESPN draft (draft id = the season's source id)."""
+    d = raw.get("draftDetail") or {}
+    picks = d.get("picks") or []
+    if not d.get("drafted") and not picks:
+        return []
+    kind = str((((raw.get("settings") or {}).get("draftSettings") or {}).get("type")) or "SNAKE").lower()
+    first_round = {int(p.get("roundPickNumber") or 0): int(p.get("teamId") or 0) for p in picks if int(p.get("roundId") or 0) == 1}
+    return [{"draft_id": source, "league_id": source, "season": str(raw.get("seasonId") or ""), "type": kind,
+             "status": "complete" if d.get("drafted") else "drafting", "start_time": d.get("completeDate"),
+             "slot_to_roster_id": {str(k): v for k, v in sorted(first_round.items()) if k},
+             "settings": {"rounds": max((int(p.get("roundId") or 0) for p in picks), default=0)}, "metadata": {}}]
+
+
+def draft_picks(raw: Mapping[str, Any], pid: Callable[[Mapping[str, Any]], str | None]) -> list[dict[str, Any]]:
+    """Sleeper's draft/<id>/picks."""
+    out = []
+    for p in (raw.get("draftDetail") or {}).get("picks") or []:
+        amount = p.get("bidAmount")
+        out.append({"player_id": pid(p), "round": int(p.get("roundId") or 0), "draft_slot": int(p.get("roundPickNumber") or 0),
+                    "pick_no": int(p.get("overallPickNumber") or 0), "roster_id": int(p.get("teamId") or 0),
+                    "is_keeper": bool(p.get("keeper")),
+                    "metadata": {"amount": str(amount)} if amount else {}})
+    return sorted(out, key=lambda x: x["pick_no"])
+
+
+def winners_bracket(raw: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Sleeper's league/<id>/winners_bracket, enough for final places: once ESPN has final ranks, the playoff teams are
+    paired by finish (1st beat 2nd for the title, 3rd beat 4th, ...). Empty while the season is still going."""
+    rank = {}
+    for t in raw.get("teams") or []:
+        r = int(t.get("rankCalculatedFinal") or t.get("rankFinal") or 0)
+        if r:
+            rank[r] = int(t["id"])
+    playoff = int((((raw.get("settings") or {}).get("scheduleSettings") or {}).get("playoffTeamCount")) or 0) or len(rank)
+    out = []
+    for place in range(1, playoff + 1, 2):
+        w, l = rank.get(place), rank.get(place + 1)
+        if w and l:
+            out.append({"r": 0, "m": len(out) + 1, "t1": w, "t2": l, "w": w, "l": l, "p": place})
+    if not out or out[0]["p"] != 1:
+        return []
+    final_round = max(1, (playoff - 1).bit_length())
+    for g in out:
+        g["r"] = final_round
     return out
