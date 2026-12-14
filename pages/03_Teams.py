@@ -17,6 +17,8 @@ import html as html_lib
 import requests
 import pandas as pd
 import streamlit as st
+
+import league_source
 from components.sidebar_nav import render_nav
 from auth import require_login, current_user
 from services.win_odds_view import win_odds_text
@@ -1933,7 +1935,10 @@ from services.publication_context import publication_generation
 caps_df   = load_caps(league_id, publication_generation(sb, league_id))
 from season_engine import SeasonResolver
 
-active_season = SeasonResolver(sb).get_active_season(league_id).season
+_active_season_row = SeasonResolver(sb).get_active_season(league_id)
+active_season = _active_season_row.season
+if league_source.is_outside(_active_season_row.sleeper_league_id):  # a league set up from ESPN: read it, not the env league
+    SLEEPER_LEAGUE_ID = _active_season_row.sleeper_league_id
 try:
     canonical_state = load_canonical_team_state_current(active_season, int(st.session_state.get("team_state_cache_epoch", 0)))
 except CanonicalTeamStateError:

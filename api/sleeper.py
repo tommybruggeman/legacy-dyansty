@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 import requests
 
+import league_source
+
 BASE = "https://api.sleeper.app/v1"
 DEFAULT_TTL = 300
 
@@ -42,7 +44,12 @@ def raw(path: str, ttl: int = DEFAULT_TTL) -> Any:
     if hit and hit[0] > now:
         return hit[1]
     parts = path.strip("/").split("/")
-    data = _mirrored(path) if parts[0] == "league" and len(parts) > 1 and is_mirror(parts[1]) else fetch(url)
+    if league_source.handles(path):  # a league set up from ESPN: built from ESPN's league API, never Sleeper's
+        data = league_source.answer(path)
+    elif parts[0] == "league" and len(parts) > 1 and is_mirror(parts[1]):
+        data = _mirrored(path)
+    else:
+        data = fetch(url)
     _cache[url] = (now + ttl, data)
     return data
 

@@ -25,7 +25,10 @@ FG_LONG = ("fgm_50_59", "fgm_60p")
 FG_SHORT = ("fgm_0_19", "fgm_20_29", "fgm_30_39", "fgm_40_49")
 # team defense buckets: (low, high) inclusive, high None = and up
 PTS_ALLOW = {"pts_allow_0": (0, 0), "pts_allow_1_6": (1, 6), "pts_allow_7_13": (7, 13), "pts_allow_14_20": (14, 20),
-             "pts_allow_21_27": (21, 27), "pts_allow_28_34": (28, 34), "pts_allow_35p": (35, None)}
+             "pts_allow_21_27": (21, 27), "pts_allow_28_34": (28, 34), "pts_allow_35p": (35, None),
+             # ESPN's ranges (leagues imported from ESPN): 14-17, 18-21, 22-27, 35-45, 46+
+             "pts_allow_14_17": (14, 17), "pts_allow_18_21": (18, 21), "pts_allow_22_27": (22, 27),
+             "pts_allow_35_45": (35, 45), "pts_allow_46p": (46, None)}
 YDS_ALLOW = {"yds_allow_0_100": (0, 99), "yds_allow_100_199": (100, 199), "yds_allow_200_299": (200, 299),
              "yds_allow_300_349": (300, 349), "yds_allow_350_399": (350, 399), "yds_allow_400_449": (400, 449),
              "yds_allow_450_499": (450, 499), "yds_allow_500_549": (500, 549), "yds_allow_550p": (550, None)}
@@ -80,7 +83,8 @@ def full_line(stats: Mapping[str, Any] | None, position: str | None = None, rule
         line["fgmiss"] = max(0.0, stat("fga") - stat("fgm"))
     for family, raw in ((PTS_ALLOW, "pts_allow"), (YDS_ALLOW, "yds_allow")):
         if pos == "DEF" and rules & set(family) and not set(family) & set(line):
-            hit = _bucket(_num(line.get(raw)), family)
+            # only the league's own buckets: Sleeper's and ESPN's ranges overlap, and a league scores one set
+            hit = _bucket(_num(line.get(raw)), {k: v for k, v in family.items() if k in rules})
             if hit:
                 line[hit] = 1
     return line

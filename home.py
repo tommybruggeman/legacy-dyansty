@@ -503,7 +503,7 @@ def restore_user_league():
         sb.table("league_memberships")
         .select("league_id, role, created_at")
         .eq("user_id", user["id"])
-        .order("created_at", desc=True)
+        .order("created_at")
         .execute()
         .data
         or []
@@ -511,6 +511,14 @@ def restore_user_league():
 
     if not memberships:
         return
+
+    # Open the first real league (oldest membership; test copies are for the app). Settings switches leagues.
+    try:
+        ids = [m["league_id"] for m in memberships if m.get("league_id")]
+        tests = {str(l["id"]) for l in (sb.table("leagues").select("id, is_test").in_("id", ids).execute().data or []) if l.get("is_test")}
+        memberships = [m for m in memberships if str(m.get("league_id")) not in tests] or memberships
+    except Exception:
+        pass
 
     membership = memberships[0]
     st.session_state["active_league_id"] = membership["league_id"]

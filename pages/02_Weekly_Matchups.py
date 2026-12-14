@@ -15,6 +15,8 @@ from typing import Dict
 import requests
 import streamlit as st
 
+import league_source
+
 from auth import require_login, current_user, _sb
 from components.sidebar_nav import render_nav
 from season_engine import SeasonResolver
@@ -99,10 +101,11 @@ SLEEPER_LEAGUE_ID = str(
     ACTIVE_SEASON.sleeper_league_id or ""
 ).strip()
 
-SLEEPER_LEAGUE_ID = "".join(
-    ch for ch in SLEEPER_LEAGUE_ID
-    if ch.isdigit()
-)
+if not league_source.is_outside(SLEEPER_LEAGUE_ID):  # an ESPN league's source id is all letters; keep it as is
+    SLEEPER_LEAGUE_ID = "".join(
+        ch for ch in SLEEPER_LEAGUE_ID
+        if ch.isdigit()
+    )
 
 if not SLEEPER_LEAGUE_ID:
     st.error("This league does not have a Sleeper league connected yet.")

@@ -417,10 +417,47 @@ def run_trade_backtests(client: Any, *, now: datetime, dry_run: bool = False) ->
     return out
 
 
+def league_groups(owners_by_league: Mapping[str, set[str]]) -> list[list[str]]:
+    """League rows that are the same league: each season of a league lives under its own row, and its owners carry over,
+    while two different leagues share no owners (Tommy, 2026-12-13). Rows that share any owner name are one group."""
+    parent = {lid: lid for lid in owners_by_league}
+
+    def root(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    first_row: dict[str, str] = {}
+    for lid in sorted(owners_by_league):
+        for name in owners_by_league[lid]:
+            if name in first_row:
+                parent[root(lid)] = root(first_row[name])
+            else:
+                first_row[name] = lid
+    groups: dict[str, list[str]] = defaultdict(list)
+    for lid in sorted(owners_by_league):
+        groups[root(lid)].append(lid)
+    return sorted(groups.values())
+
+
 def refit_trade_fit(client: Any, leagues: list[str], *, now: datetime, dry_run: bool = False) -> dict[str, Any]:
     """Refit what makes a trade read well for both teams (league_ai.trade_fit) on every completed trade, ranked against decoys,
-    and save the weights the trade finder uses. Each season of a league lives under its own league row, so the trades are pooled;
-    the fit is saved under every row. Also counts how logged trade ideas settled by their fit. No model calls."""
+    and save the weights the trade finder uses. Every league is fit on its own trades only: each league trades differently
+    (some are busier and move bigger names). A league's seasons (separate rows, same owners) are pooled and the fit is saved
+    under each of its rows. Also counts how logged trade ideas settled by their fit. No model calls."""
+    owners: dict[str, set[str]] = {lid: set() for lid in leagues}
+    for lid in leagues:
+        for r in client.table("league_history_events").select("owner_name").eq("league_id", lid).eq("kind", "trade").limit(5000).execute().data or []:
+            if r.get("owner_name"):
+                owners[lid].add(str(r["owner_name"]).strip().lower())
+    out: dict[str, Any] = {}
+    for n, group in enumerate(league_groups(owners), start=1):
+        out[f"league_group_{n}"] = _refit_group(client, group, now=now, dry_run=dry_run)
+    return out
+
+
+def _refit_group(client: Any, leagues: list[str], *, now: datetime, dry_run: bool) -> dict[str, Any]:
     from league_ai import idea_log
     from league_ai.trade_backtest import load_trades
     from league_ai.trade_fit import MIN_TRADES, evaluate, save, settled_by_fit, slots_for
@@ -430,7 +467,7 @@ def refit_trade_fit(client: Any, leagues: list[str], *, now: datetime, dry_run: 
         return {"graded": 0}
     result = evaluate(trades, slots_for(client, leagues[-1]))
     settled = settled_by_fit([r for lid in leagues for r in idea_log.load(client, lid)])
-    print(f"[learning] trade fit: {result['graded']} trades graded, AUC {result['auc']}, weights {result['weights']}, ideas settled by fit {settled}", flush=True)
+    print(f"[learning] trade fit ({len(leagues)} league row(s)): {result['graded']} trades graded, AUC {result['auc']}, weights {result['weights']}, ideas settled by fit {settled}", flush=True)
     if not dry_run and result["graded"] >= MIN_TRADES:
         for lid in leagues:
             save(client, lid, result, now)
