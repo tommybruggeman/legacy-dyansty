@@ -102,7 +102,7 @@ def test_home_bracket_and_my_game_from_our_view():
     semi = next(g for g in rounds[0]["games"] if g["a"]["roster_id"] == 1)
     assert semi["a"]["score"] == 99 + 50 and semi["placeholders"] == [None, None]
     final = rounds[1]["games"][0]
-    assert final["a"] is None and final["placeholders"] == ["Winner of 1 v 4", "Winner of 2 v 3"]
+    assert final["a"] is None and final["placeholders"] == ["\u00a0", "\u00a0"]
     g = home.playoff_game(v)
     assert (g["leg"], g["legs"], g["label"]) == (2, 2, "Semifinal")
     assert (g["me"]["roster_id"], g["me"]["carry"], g["them"]["roster_id"], g["them"]["carry"]) == (2, 98, 3, 97)
