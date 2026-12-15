@@ -155,7 +155,7 @@ def bracket_from_view(view: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The title path of our own playoff bracket (api/playoffs.build) as rounds of games for the Home card.
 
     Same shape as the old Sleeper bracket (round, week, label, games of a/b/winner) plus each empty side's
-    placeholder ("Winner of 1 v 4"). Scores are round totals (both weeks of a two-week round).
+    placeholder, a no-break space so the slot stays empty but keeps its height until a team is set (Tommy: no "Winner of" text). Scores are round totals (both weeks of a two-week round).
     """
     rounds: dict[int, dict[str, Any]] = {}
     for g in (view or {}).get("tree") or []:
@@ -165,7 +165,7 @@ def bracket_from_view(view: dict[str, Any] | None) -> list[dict[str, Any]]:
         rnd = rounds.setdefault(g["round"], {"round": g["round"], "week": g["weeks"][0], "weeks": g["weeks"], "label": g["label"], "games": []})
         rnd["games"].append({
             "a": _bracket_side(sides[0]), "b": _bracket_side(sides[1]), "winner": g.get("winner"), "state": g.get("state"),
-            "placeholders": [None if s else (t.get("placeholder") or "TBD") for s, t in zip(sides, g["teams"])],
+            "placeholders": [None if s else "\u00a0" for s in sides],
         })
     return [rounds[r] for r in sorted(rounds)]
 
