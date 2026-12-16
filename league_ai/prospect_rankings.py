@@ -50,7 +50,7 @@ MAX_SEARCHES = 8
 FIRST_EDITION = date.fromisoformat(os.getenv("PROSPECT_FIRST_EDITION", "2026-12-15"))
 HEADSHOT = "https://a.espncdn.com/i/headshots/college-football/players/full/{id}.png"
 COLUMNS = ("cfbd_athlete_id, season, name, search_name, position, college, conference, class_year, draft_eligible, height, weight, "
-           "usage_overall, pass_att, pass_yds, pass_td, pass_int, rush_att, rush_yds, rush_td, receptions, rec_yds, rec_td, scrimmage_yds")
+           "recruit_year, recruit_stars, usage_overall, pass_att, pass_yds, pass_td, pass_int, rush_att, rush_yds, rush_td, receptions, rec_yds, rec_td, scrimmage_yds")
 
 SYSTEM = """You are the GM of a superflex dynasty fantasy football league writing the weekly Prospect Power Rankings: the top
 20 offensive prospects (QB, RB, WR, TE) for next spring's NFL draft, ranked for a superflex rookie draft.
@@ -61,7 +61,8 @@ say. Quarterbacks gain value in superflex. Only rank players eligible for the co
 
 Eligibility: a player is eligible once he is three years out of high school. The class in the candidate list is the
 roster year and does NOT show redshirts, so a listed "So" is often a redshirt sophomore who is eligible. Go by the
-boards and mock drafts: never leave out a player the boards rank only because he is listed So.
+boards and mock drafts: never leave out a player the boards rank only because he is listed So. When the candidate list
+gives his high-school class, that settles eligibility (players who are not eligible are already left out).
 Give each player a status: "senior" (out of eligibility or a senior), "declared" (an underclassman who has announced
 he is entering the draft), "undecided" (an eligible underclassman who has not announced), or "returning" (he has said
 he will stay in school). Search for declarations. Put an undecided underclassman a little lower than his board slot.
@@ -157,7 +158,18 @@ def load_prospects(client: Any, season: int) -> list[dict[str, Any]]:
     for pos in POSITIONS:
         rows += (client.table("nfl_prospects").select(COLUMNS).eq("season", season).eq("position", pos)
                  .gte("class_year", 2).limit(2000).execute().data or [])
-    return rows
+    return [r for r in rows if eligible(r) is not False]
+
+
+def eligible(r: dict[str, Any]) -> bool | None:
+    """From his high-school recruiting class when we have it (three years out of high school); None when unknown."""
+    return r.get("draft_eligible") if r.get("recruit_year") else None
+
+
+def eligibility_text(r: dict[str, Any]) -> str:
+    if r.get("recruit_year") and eligible(r):
+        return f"HS class {int(_n(r['recruit_year']))}, eligible"
+    return "HS class unknown"
 
 
 def last_edition(client: Any) -> dict[str, Any] | None:
@@ -184,7 +196,8 @@ def candidate_text(cands: list[dict[str, Any]], grades: dict[str, float] | None 
     for r in cands:
         g = (grades or {}).get(str(r["cfbd_athlete_id"]))
         grade = f" | college grade {int(g)}" if g is not None else ""
-        lines.append(f"{r['cfbd_athlete_id']} | {r['name']} | {r['position']} | {r.get('college') or ''} | {size_line(r)} | {stat_line(r)}{grade}")
+        lines.append(f"{r['cfbd_athlete_id']} | {r['name']} | {r['position']} | {r.get('college') or ''} | {size_line(r)} | "
+                     f"{eligibility_text(r)} | {stat_line(r)}{grade}")
     return "\n".join(lines)
 
 
@@ -204,7 +217,7 @@ def prompt(cands: list[dict[str, Any]], prev: dict[str, Any] | None, today: date
         prev_lines = "\n\nLast week's board (rank, name):\n" + "\n".join(
             f"{p['rank']}. {p['name']}" for p in (prev.get("data") or {}).get("players", []))
     return (f"Today is {today.isoformat()}. College season {season}; the draft is in spring {season + 1}.\n\n"
-            f"Candidates (athlete id | name | pos | school | size and class | season stats from our feed; TD counts can run low"
+            f"Candidates (athlete id | name | pos | school | size and class | high-school class | season stats from our feed; TD counts can run low"
             f" | our college grade):\n{candidate_text(cands, grades)}{prev_lines}\n\n{declare_note(today, season)}"
             f"Write this week's Prospect Power Rankings: rank the top {RANK_ASKED} (we show 20).")
 

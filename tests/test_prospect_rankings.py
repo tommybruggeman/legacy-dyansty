@@ -102,3 +102,10 @@ def test_declare_note_switches_after_deadline():
     from datetime import date
     assert "official list" in pr.declare_note(date(2027, 1, 20), 2026)
     assert "mid-January 2027" in pr.declare_note(date(2026, 12, 22), 2026)
+
+
+def test_eligibility_from_high_school_class():
+    ok = _row("1", "Rs Soph", "QB", class_year=2, recruit_year=2024, draft_eligible=True)
+    unknown = _row("2", "Walk On", "QB", class_year=2)
+    assert pr.eligible(ok) is True and pr.eligible(unknown) is None
+    assert "HS class 2024, eligible" in pr.candidate_text([ok]) and "HS class unknown" in pr.candidate_text([unknown])

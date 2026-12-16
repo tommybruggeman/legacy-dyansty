@@ -57,3 +57,13 @@ def test_stray_opponent_rows_merge_into_one_player():
     rows = {r["name"]: r for r in build_prospects(2026, source="cfbfastr", **to_cfbd_inputs(season_totals(plays), roster, draft, 2026))}
     qb = rows["Sam Leavitt"]
     assert qb["pass_att"] == 3 and qb["pass_yds"] == 42 and qb["pass_int"] == 1 and qb["college"] == "LSU"
+
+
+def test_draft_eligibility_uses_high_school_class():
+    from pipeline.nfl_data.prospects import _recruit_by_name, draft_eligible
+    assert draft_eligible(2026, 2, {"year": 2024, "high_school": True}) is True     # redshirt sophomore
+    assert draft_eligible(2026, 3, {"year": 2025, "high_school": True}) is False    # true sophomore listed Jr
+    assert draft_eligible(2026, 2, {}) is False and draft_eligible(2026, 3, {}) is True
+    assert draft_eligible(2026, 3, {"year": 2025, "high_school": False}) is True    # JUCO year isn't HS: roster class
+    a, b = {"year": 2023, "school": "notre dame"}, {"year": 2024, "school": "baylor"}
+    assert _recruit_by_name([a, b], "Notre Dame") is a and _recruit_by_name([a, b], "LSU") is None
