@@ -307,7 +307,7 @@ def feedback_pulse(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[st
     if demo.is_demo(user):
         return {"ask": False}
     try:
-        phase, _ = _league_phase(_season_context(client, user))
+        phase, _ = _league_phase(_season_context(client, user), client)
     except Exception:
         return {"ask": False}
     return {"ask": phase in ("game_day", "recap", "playoffs")}
@@ -1865,7 +1865,7 @@ def my_calls(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any
     """My keep-or-walk calls on rookie deals, shown on top of My Team from the final game to the June 30 rollover."""
     client, user = owner
     ctx = _season_context(client, user)
-    phase, today = _league_phase(ctx)
+    phase, today = _league_phase(ctx, client)
     if phase != "decisions" or not ctx.get("team_id"):
         return {"calls": None, "sleeper_league_id": ctx["sleeper_id"]}
     state = _season_state(client, ctx)
@@ -1876,12 +1876,19 @@ def my_calls(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, Any
 EXPIRING_YEARS = 3
 
 
-def _league_phase(ctx: dict[str, Any]) -> tuple[str, date]:
+def _league_phase(ctx: dict[str, Any], client: Client | None = None) -> tuple[str, date]:
     """The same season phase Home uses: decisions runs from the final game to the June 30 rollover."""
     sleeper_league = league.sleeper.get(f"league/{ctx['sleeper_id']}") or {}
-    playoff_start = int((sleeper_league.get("settings") or {}).get("playoff_week_start") or 15)
+    rules = None
+    if client is not None:
+        try:
+            rules = cache.cached(("playoff_rules", ctx["league_id"]), 300, lambda: league.playoff_rules(client, ctx["league_id"]))
+        except Exception:
+            rules = None
+    playoff_start = int(rules["playoff_week_start"]) if rules else int((sleeper_league.get("settings") or {}).get("playoff_week_start") or 15)
     today = datetime.now(front_office.LEAGUE_TZ).date()
-    return home.phase(today, sleeper_league.get("status"), league.current_week(), playoff_start), today
+    live = _season_live(client, int(ctx["season"]), today, rules) if client is not None else None
+    return home.phase(today, sleeper_league.get("status"), league.current_week(), playoff_start, in_season=live), today
 
 
 def _my_calls(client: Client, ctx: dict[str, Any], state: dict[str, Any], pool: list[dict[str, Any]], ppg: Any, today: date) -> dict[str, Any]:
@@ -1924,7 +1931,7 @@ def expiring(year: int | None = None, owner: tuple[Client, Any] = Depends(owner_
     state = _season_state(client, ctx)
     pool, ppg = _market_ppg(client, ctx)
     players = market.expiring(state, ctx["team_id"], year - ctx["season"], pool=pool, ppg=ppg)
-    phase, today = _league_phase(ctx)
+    phase, today = _league_phase(ctx, client)
     calls = _my_calls(client, ctx, state, pool, ppg, today) if phase == "decisions" and ctx.get("team_id") else None
     ids = _saved_ids(client, ctx["league_id"])
     saved = market.targets(ids or [], state, ctx["team_id"], pool, ppg)
@@ -2558,23 +2565,31 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _gameday_spans(client: Client, season: int) -> dict[int, tuple[str, str]]:
+    """{week: (first, last game day)} from our own NFL schedule, cached for an hour."""
+    def load() -> dict[int, tuple[str, str]]:
+        return home.gameday_spans(client.table("nfl_games").select("week,gameday").eq("season", season).execute().data or [])
+    return cache.cached(("nfl_gameday_spans", season), 3600, load)
+
+
 def _home_week(client: Client, season: int, today: date) -> int:
     """Home's week from our own NFL schedule (it holds Monday night's week until midnight
     Pacific); Sleeper's week only when the schedule isn't loaded or the season is over."""
-    def load() -> dict[int, str]:
-        rows = client.table("nfl_games").select("week,gameday").eq("season", season).execute().data or []
-        last: dict[int, str] = {}
-        for r in rows:
-            wk, day = r.get("week"), str(r.get("gameday") or "")[:10]
-            if wk is not None and int(wk) <= 18 and day and day > last.get(int(wk), ""):
-                last[int(wk)] = day
-        return last
     try:
-        week = home.schedule_week(cache.cached(("nfl_gamedays", season), 3600, load), today)
+        week = home.schedule_week({wk: last for wk, (_, last) in _gameday_spans(client, season).items()}, today)
     except Exception as exc:
         print(f"APP_HOME_WEEK_ERROR {type(exc).__name__}", flush=True)
         week = None
     return week or league.current_week()
+
+
+def _season_live(client: Client, season: int, today: date, rules: dict[str, Any] | None) -> bool | None:
+    """Our own answer to "is the season on" (schedule + playoff format from Settings); None falls back to Sleeper."""
+    try:
+        return home.season_live(_gameday_spans(client, season), today, playoffs.last_week(rules) if rules else None)
+    except Exception as exc:
+        print(f"APP_SEASON_LIVE_ERROR {type(exc).__name__}", flush=True)
+        return None
 
 
 @app.get("/home")
@@ -2597,7 +2612,8 @@ def _home_raw(owner: tuple[Client, Any] = Depends(owner_client)) -> dict[str, An
         playoff_start = int((sleeper_league.get("settings") or {}).get("playoff_week_start") or 15)
     today = datetime.now(home.HOME_TZ).date()
     week = _home_week(client, ctx["season"], today)
-    phase = home.phase(today, sleeper_league.get("status"), week, playoff_start)
+    phase = home.phase(today, sleeper_league.get("status"), week, playoff_start,
+                       in_season=_season_live(client, int(ctx["season"]), today, rules))
 
     rows, states, standings_rows, cap = _league_teams(client, ctx)
     me = next((r for r in rows if r["team_id"] == ctx["team_id"]), None) or {}

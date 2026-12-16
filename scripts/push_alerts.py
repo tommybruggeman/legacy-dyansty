@@ -111,7 +111,12 @@ class League:
                                       expires_at=expires_at, seed=self.seed)
 
     def in_season(self) -> bool:
-        return _text(self.sleeper_league.get("status")) == "in_season"
+        """Our own schedule + playoff format (same rule as Home); Sleeper's status only when the schedule is missing."""
+        if getattr(self, "_live", None) is None:
+            rows = self.client.table("nfl_games").select("week,gameday").eq("season", self.season).execute().data or []
+            live = home.season_live(home.gameday_spans(rows), self.now.astimezone(home.HOME_TZ).date(), playoffs.last_week(self.rules))
+            self._live = live if live is not None else _text(self.sleeper_league.get("status")) in home.SLEEPER_SEASON_STATUSES
+        return self._live
 
     def games(self, week: int) -> list[dict[str, Any]]:
         return (self.client.table("nfl_games").select("gameday,gametime,home_team,away_team")

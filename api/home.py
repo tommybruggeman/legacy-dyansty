@@ -42,13 +42,23 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
-def phase(today: date, league_status: str | None, week: int, playoff_start: int | None) -> str:
-    """game_day, recap, playoffs, decisions (offseason until the rollover) or draft_prep."""
-    if (league_status or "") == "in_season":
+# Sleeper's league status is only a fallback now (when our schedule isn't loaded). Sleeper flips a league to
+# "post_season" when its playoffs start, which once made Home show Draft Prep in week 15 (2026-12-16).
+SLEEPER_SEASON_STATUSES = {"in_season", "post_season"}
+SEASON_LEAD_DAYS = 6  # Home leaves the offseason the week before week 1's first game
+
+
+def phase(today: date, league_status: str | None, week: int, playoff_start: int | None, *, in_season: bool | None = None) -> str:
+    """game_day, recap, playoffs, decisions (offseason until the rollover) or draft_prep.
+    `in_season` comes from our own schedule + playoff format (season_live); Sleeper's status only when it's None."""
+    live = in_season if in_season is not None else (league_status or "") in SLEEPER_SEASON_STATUSES
+    if live:
         if playoff_start and week >= playoff_start:
             return "playoffs"
         return "game_day" if today.weekday() in GAME_DAYS else "recap"
-    if (today.month, today.day) <= (ROLLOVER_MONTH, ROLLOVER_DAY):
+    # The offseason starts at the final game (late December), so Oct-Dec belong to the decisions stretch too;
+    # Draft Prep is only the summer, between the June 30 rollover and the new season.
+    if (today.month, today.day) <= (ROLLOVER_MONTH, ROLLOVER_DAY) or today.month >= 10:
         return "decisions"
     return "draft_prep"
 
@@ -104,6 +114,30 @@ def schedule_week(gamedays: dict[int, str], today: date) -> int | None:
         if last >= today:
             return week
     return None
+
+
+def gameday_spans(rows: Iterable[dict[str, Any]]) -> dict[int, tuple[str, str]]:
+    """{week: (first game day, last game day)} for weeks 1-18 from nfl_games rows (week, gameday)."""
+    spans: dict[int, tuple[str, str]] = {}
+    for r in rows:
+        wk, day = r.get("week"), str(r.get("gameday") or "")[:10]
+        if wk is None or not day or int(wk) > 18:
+            continue
+        first, last = spans.get(int(wk), (day, day))
+        spans[int(wk)] = (min(first, day), max(last, day))
+    return spans
+
+
+def season_live(spans: dict[int, tuple[str, str]], today: date, last_week: int | None) -> bool | None:
+    """Is the fantasy season on, from our own data: from the week before week 1's first game through the last
+    game day of the league's final playoff week (Settings). None when the schedule isn't loaded."""
+    try:
+        start = date.fromisoformat(spans[min(spans)][0]) - timedelta(days=SEASON_LEAD_DAYS)
+        end_week = last_week if last_week in spans else max(spans)
+        end = date.fromisoformat(spans[end_week][1])
+    except (ValueError, KeyError):
+        return None
+    return start <= today <= end
 
 
 def rollover_deadline(today: date) -> date:
