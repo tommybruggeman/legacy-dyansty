@@ -22,7 +22,11 @@ def load_team_state(client:Any,league_id:str,season:int,league_team_id:str|None=
     request={"league_id":str(league_id),"season":int(season)}
     if _text(league_team_id):request["league_team_id"]=str(league_team_id)
     try:payload=client.rpc("read_canonical_team_state_authenticated",{"p_request":request}).execute().data
-    except Exception as exc:raise CanonicalTeamStateError("Canonical team state authorization/read failed") from exc
+    except Exception as exc:
+        # Background jobs (service role, no signed-in owner) read the whole league through the service-only reader
+        # (sql: read_canonical_team_state_service). It is granted to service_role only, so an owner's client fails here too.
+        try:payload=client.rpc("read_canonical_team_state_service",{"p_request":request}).execute().data
+        except Exception:raise CanonicalTeamStateError("Canonical team state authorization/read failed") from exc
     if not isinstance(payload,Mapping) or payload.get("schema")!="canonical-team-state-v1":raise CanonicalTeamStateError("Canonical team state returned an invalid payload")
     if str(payload.get("league_id"))!=str(league_id) or int(payload.get("season",0))!=int(season):raise CanonicalTeamStateError("Canonical team state returned mismatched authority")
     result=dict(payload)
