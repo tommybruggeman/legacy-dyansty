@@ -40,3 +40,20 @@ def test_season_totals_and_prospect_rows():
     qb = rows["Trinidad Chambliss"]
     assert qb["pass_yds"] == 35 and qb["nfl_draft_round"] == 1 and qb["source"] == "cfbfastr" and qb["draft_eligible"] is True
     assert rows["Run Ner"]["rush_td"] == 1 and rows["Run Ner"]["draft_eligible"] is False
+
+
+def test_stray_opponent_rows_merge_into_one_player():
+    # an interception is logged under the defense, which used to leave a tiny "other team" row that overwrote the season
+    plays = pd.DataFrame([
+        _play("LSU", play_id=1, completion_player_id=10, completion_yds=30, reception_player_id=20, reception_yds=30, target_player_id=20),
+        _play("LSU", play_id=2, completion_player_id=10, completion_yds=12, reception_player_id=20, reception_yds=12, target_player_id=20),
+        _play("Alabama", play_id=3, interception_thrown_player_id=10),
+    ])
+    roster = pd.DataFrame([
+        {"athlete_id": 10, "first_name": "Sam", "last_name": "Leavitt", "team": "LSU", "position": "QB", "year": 3, "height": 74, "weight": 216},
+        {"athlete_id": 20, "first_name": "Wide", "last_name": "Out", "team": "LSU", "position": "WR", "year": 3, "height": 72, "weight": 190},
+    ])
+    draft = pd.DataFrame(columns=["season", "round", "pick", "team", "pfr_player_name", "position"])
+    rows = {r["name"]: r for r in build_prospects(2026, source="cfbfastr", **to_cfbd_inputs(season_totals(plays), roster, draft, 2026))}
+    qb = rows["Sam Leavitt"]
+    assert qb["pass_att"] == 3 and qb["pass_yds"] == 42 and qb["pass_int"] == 1 and qb["college"] == "LSU"

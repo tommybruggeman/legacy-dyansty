@@ -45,3 +45,39 @@ def test_candidates_keep_last_weeks_board():
 def test_waits_for_first_edition():
     from datetime import date
     assert pr.run(object(), object(), today=date(2026, 11, 24)) == {"skipped": "first edition is 2026-12-15"}
+
+
+def test_production_is_weighted_by_level_of_play():
+    fcs = _row("7", "Small School", "QB", conference="MVFC", pass_yds=4000, pass_td=35)
+    p4 = _row("8", "Power Arm", "QB", conference="SEC", pass_yds=3200, pass_td=25)
+    assert pr.production(p4) > pr.production(fcs)
+
+
+def test_board_player_outside_candidates_matches_by_name():
+    raw = {"players": [{"rank": 1, "athlete_id": "", "name": "Jadan Baugh", "text": "RB text."}]}
+    out = pr.assemble(raw, ROWS, None)
+    assert out["players"][0]["athlete_id"] == "3"
+
+
+def test_blend_keeps_position_slots_and_reorders_within_position():
+    players = [{"athlete_id": a, "pos": pos} for a, pos in [("q1", "QB"), ("w1", "WR"), ("q2", "QB"), ("q3", "QB")]]
+    # Claude: q1, q2, q3. Our model: q3, q1, q2. Blend: q1 .5, q3 1.0, q2 1.5
+    out = pr.blend_within_position(players, {"q1": 1.0, "q2": 0.5, "q3": 2.0})
+    assert [p["athlete_id"] for p in out] == ["q1", "w1", "q3", "q2"]
+
+
+def test_mock_pick_parsing():
+    assert pr._mock_pick({"mock_pick": 12}) == 12
+    assert pr._mock_pick({"mock": "Pick 7 · Jets"}) == 7
+    assert pr._mock_pick({"mock": "Not in mocks"}) is None
+
+
+def test_shipped_model_weights_load_and_score():
+    from league_ai import prospect_model as pm
+    w = pm.load_weights()
+    assert w and set(w["positions"]) == {"QB", "RB", "WR", "TE"}
+    runner = {"position": "QB", "rush_ypg_adj": 70.0, "ypa_adj": 8.5}
+    pocket = {"position": "QB", "rush_ypg_adj": 5.0, "ypa_adj": 8.5}
+    assert pm.model_value(runner, w, 10) > pm.model_value(pocket, w, 10)        # rushing QBs score better
+    assert pm.model_value(pocket, w, 5) > pm.model_value(pocket, w, 60)         # earlier mock slot scores better
+    assert 0 <= pm.college_grade(runner, w) <= 100
