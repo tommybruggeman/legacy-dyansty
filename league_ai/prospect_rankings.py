@@ -34,6 +34,12 @@ MODEL = os.getenv("PROSPECT_MODEL", "claude-sonnet-5-5")
 EFFORT = os.getenv("PROSPECT_EFFORT", "medium")
 POSITIONS = ("QB", "RB", "WR", "TE")
 BOARD_SIZE = 20
+RANK_ASKED = 26            # Claude ranks a few extra so the QB limit and dropped players can be backfilled
+# 2016-2023 classes: ~2 QBs a class became fantasy starters, 13 of 16 were first-round NFL picks, and QBs averaged 3 of a
+# class's 20 best fantasy careers. So a QB needs a round 1-2 mock slot to make the top 20, with one exception allowed.
+QB_MOCK_MAX = 64
+QB_EXCEPTIONS = 1
+STATUSES = ("senior", "declared", "undecided", "returning")
 PER_POSITION = 30          # candidates sent per position (by competition-weighted production)
 # Raw yards favour small schools (an FCS QB out-throws most SEC starters), so production is weighted by level of play.
 POWER = {"SEC", "Big Ten", "Big 12", "ACC", "Pac-12", "FBS Independents"}
@@ -56,6 +62,12 @@ say. Quarterbacks gain value in superflex. Only rank players eligible for the co
 Eligibility: a player is eligible once he is three years out of high school. The class in the candidate list is the
 roster year and does NOT show redshirts, so a listed "So" is often a redshirt sophomore who is eligible. Go by the
 boards and mock drafts: never leave out a player the boards rank only because he is listed So.
+Give each player a status: "senior" (out of eligibility or a senior), "declared" (an underclassman who has announced
+he is entering the draft), "undecided" (an eligible underclassman who has not announced), or "returning" (he has said
+he will stay in school). Search for declarations. Put an undecided underclassman a little lower than his board slot.
+
+Quarterbacks: in 2016-2023 only about two QBs a class became fantasy starters, nearly all first-round NFL picks. Rank a
+QB in the top 20 only if the mocks have him in round 1 or 2, unless the boards make a strong case for one more.
 
 Each candidate carries our college grade (0-100: how his college season compares with past drafted players at his
 position in our own model; for QBs it is a real signal, for other positions draft capital matters far more).
@@ -74,6 +86,7 @@ Reply with only a JSON object, no other text:
  "players": [{"rank": 1, "athlete_id": "<id from the list>", "name": "<name>", "role": "<2-4 words, e.g. Alpha WR1>",
               "tags": ["<0-2 of: Rising, Falling, Injury, Consensus No. 1>"], "mock": "<e.g. Pick 12 · Jets, or Not in mocks>",
               "mock_pick": <his average overall pick in this week's mock drafts as a number, or null if not in mocks>,
+              "status": "<senior, declared, undecided or returning>",
               "boards": "<short, e.g. DN 3 · DS 5, or empty>", "text": "<3-4 sentences>"}],
  "sources": [{"title": "<site · article (date)>", "url": "<url you read>"}]}"""
 
@@ -175,6 +188,15 @@ def candidate_text(cands: list[dict[str, Any]], grades: dict[str, float] | None 
     return "\n".join(lines)
 
 
+def declare_note(today: date, season: int) -> str:
+    """After the underclassman deadline (mid-January) the NFL's official early-entry list decides who is in the draft."""
+    if today >= date(season + 1, 1, 18):
+        return ("The underclassman declaration deadline has passed. Read the NFL's official list of early-entry players: an "
+                "underclassman who is not on it is \"returning\" and must not be ranked.\n\n")
+    return (f"Underclassmen have until mid-January {season + 1} to declare. Search for who has declared and who is "
+            "returning to school.\n\n")
+
+
 def prompt(cands: list[dict[str, Any]], prev: dict[str, Any] | None, today: date, season: int,
            grades: dict[str, float] | None = None) -> str:
     prev_lines = ""
@@ -183,7 +205,8 @@ def prompt(cands: list[dict[str, Any]], prev: dict[str, Any] | None, today: date
             f"{p['rank']}. {p['name']}" for p in (prev.get("data") or {}).get("players", []))
     return (f"Today is {today.isoformat()}. College season {season}; the draft is in spring {season + 1}.\n\n"
             f"Candidates (athlete id | name | pos | school | size and class | season stats from our feed; TD counts can run low"
-            f" | our college grade):\n{candidate_text(cands, grades)}{prev_lines}\n\nWrite this week's Prospect Power Rankings.")
+            f" | our college grade):\n{candidate_text(cands, grades)}{prev_lines}\n\n{declare_note(today, season)}"
+            f"Write this week's Prospect Power Rankings: rank the top {RANK_ASKED} (we show 20).")
 
 
 # ---- writing ----------------------------------------------------------------------------------------
@@ -269,6 +292,7 @@ def assemble(raw: dict[str, Any], rows: list[dict[str, Any]], prev: dict[str, An
     players: list[dict[str, Any]] = []
     seen: set[str] = set()
     mocks: dict[str, float | None] = {}
+    qb_exceptions = 0
     for p in sorted(raw.get("players") or [], key=lambda x: _n(x.get("rank")) or 99):
         r = by_id.get(str(p.get("athlete_id") or ""))
         if r is None:
@@ -277,14 +301,23 @@ def assemble(raw: dict[str, Any], rows: list[dict[str, Any]], prev: dict[str, An
         if r is None or str(r["cfbd_athlete_id"]) in seen or not str(p.get("text") or "").strip():
             continue
         aid = str(r["cfbd_athlete_id"])
+        status = str(p.get("status") or "").lower()
+        if status == "returning":
+            continue
+        mock = _mock_pick(p)
+        if r["position"] == "QB" and not (mock and mock <= QB_MOCK_MAX):
+            if qb_exceptions >= QB_EXCEPTIONS:
+                continue
+            qb_exceptions += 1
         seen.add(aid)
-        mocks[aid] = _mock_pick(p)
+        mocks[aid] = mock
         tags = [t for t in (p.get("tags") or []) if t in ("Rising", "Falling", "Injury", "Consensus No. 1")][:2]
         players.append({
             "rank": len(players) + 1, "athlete_id": aid, "name": r["name"], "pos": r["position"], "school": r.get("college") or "",
             "size": size_line(r), "line": stat_line(r), "role": str(p.get("role") or "")[:40], "tags": tags,
             "mock": str(p.get("mock") or "")[:40], "boards": str(p.get("boards") or "")[:40], "text": str(p["text"]).strip(),
             "photo": HEADSHOT.format(id=aid), "ai_rank": len(players) + 1,
+            "status": status if status in STATUSES else "",
         })
         if len(players) == BOARD_SIZE:
             break

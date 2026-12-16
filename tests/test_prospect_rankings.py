@@ -81,3 +81,24 @@ def test_shipped_model_weights_load_and_score():
     assert pm.model_value(runner, w, 10) > pm.model_value(pocket, w, 10)        # rushing QBs score better
     assert pm.model_value(pocket, w, 5) > pm.model_value(pocket, w, 60)         # earlier mock slot scores better
     assert 0 <= pm.college_grade(runner, w) <= 100
+
+
+def test_qb_needs_round_one_or_two_mock_and_returning_players_drop():
+    rows = [_row(str(i), f"QB {i}", "QB", conference="SEC") for i in range(1, 6)] + [_row("9", "Jeremiah Smith", "WR")]
+    raw = {"players": [
+        {"rank": 1, "athlete_id": "1", "name": "QB 1", "text": "t", "mock_pick": 3},
+        {"rank": 2, "athlete_id": "2", "name": "QB 2", "text": "t", "mock_pick": 90},         # the one exception
+        {"rank": 3, "athlete_id": "3", "name": "QB 3", "text": "t", "mock": "Not in mocks"},  # over the limit
+        {"rank": 4, "athlete_id": "4", "name": "QB 4", "text": "t", "mock": "Pick 40 · Jets"},
+        {"rank": 5, "athlete_id": "5", "name": "QB 5", "text": "t", "mock_pick": 10, "status": "returning"},
+        {"rank": 6, "athlete_id": "9", "name": "Jeremiah Smith", "text": "t", "status": "undecided"},
+    ]}
+    out = pr.assemble(raw, rows, None)
+    assert [p["name"] for p in out["players"]] == ["QB 1", "QB 2", "QB 4", "Jeremiah Smith"]
+    assert out["players"][-1]["status"] == "undecided"
+
+
+def test_declare_note_switches_after_deadline():
+    from datetime import date
+    assert "official list" in pr.declare_note(date(2027, 1, 20), 2026)
+    assert "mid-January 2027" in pr.declare_note(date(2026, 12, 22), 2026)
