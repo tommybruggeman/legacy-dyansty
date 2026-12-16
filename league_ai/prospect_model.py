@@ -19,10 +19,12 @@ players within each position on the board.
 Backtest, draft classes 2016-2024 (655 drafted players; Spearman of predicted vs real points, mean across 9 classes,
 each class predicted by a model fit on the other 8):
 QB  draft slot .475 -> college + slot .595  (QB rushing per game and YPA, adjusted for level of play, add real signal)
-RB  draft slot .561 -> college + slot .579  (scrimmage yards, catches and TDs per game add a little)
-WR  draft slot .495 -> college + slot .494  (no gain: one season's target share adds nothing beyond draft slot)
+RB  draft slot .561 -> college + youth + slot ~.59  (scrimmage yards, catches, TDs per game; younger is better)
+WR  draft slot .495 -> college + youth + slot ~.50  (one season's target share adds nothing; youth a little)
 TE  draft slot .501 -> college + slot .505  (no real gain)
-A longer feature list (size, class year, level dummies, career breakout age) did not do better and overfit.
+Tested and left out: recruiting stars/rating ("prestige") add nothing once draft slot is known; size, class year, level
+dummies and career breakout age overfit. Ranking every position together by predicted points did no better than plain
+draft slot, so the weekly board orders by our consensus mock slot and uses this model only within a position.
 """
 from __future__ import annotations
 
@@ -63,8 +65,8 @@ RIDGE = 10.0
 LEVEL_WEIGHT = {"power": 1.0, "g5": 0.8, "other": 0.55}
 FEATURES = {
     "QB": ["rush_ypg_adj", "ypa_adj"],                    # rushing QBs win in fantasy; YPA vs the level he played
-    "RB": ["scrim_ypg_adj", "rec_pg", "td_pg_adj"],
-    "WR": ["rec_share", "rec_ypg_adj"],
+    "RB": ["scrim_ypg_adj", "rec_pg", "td_pg_adj", "yrs_hs"],   # yrs_hs: years from high school to the draft (younger wins)
+    "WR": ["rec_share", "rec_ypg_adj", "yrs_hs"],
     "TE": ["rec_share", "rec_ypg_adj"],
 }
 DRAFT = "draft_capital"     # -log(pick): the NFL pick, or the mock-draft slot before the draft
@@ -133,7 +135,7 @@ def college_features(plays: pd.DataFrame, roster: pd.DataFrame) -> pd.DataFrame:
     for c in ("ypa", "rush_ypg", "scrim_ypg", "td_pg", "rec_ypg"):
         r[c + "_adj"] = r[c] * lw
     keep = ["pid", "name", "position", "team", "conference", "games", "pass_att", "rush_att", "receptions", "power", "g5", "class_year",
-            "height", "weight"] + sorted({f for fs in FEATURES.values() for f in fs})
+            "height", "weight"] + sorted({f for fs in FEATURES.values() for f in fs} - {"yrs_hs"})   # yrs_hs comes from recruiting
     return r[keep].reset_index(drop=True)
 
 
@@ -204,7 +206,40 @@ def _csv(path_or_url: str, **kw: Any) -> pd.DataFrame:
     return pd.read_csv(path_or_url, low_memory=False, **kw)
 
 
-def study_table(data_dir: str | None, nfl_dir: str | None, live_season: int, live_week: int) -> pd.DataFrame:
+def load_recruits(recruit_dir: str | None, years: range) -> pd.DataFrame:
+    """High-school recruiting classes (CollegeFootballData, free key): r_YYYY.json files in recruit_dir, else the API."""
+    import glob
+
+    recs: list[dict[str, Any]] = []
+    if recruit_dir:
+        for f in sorted(glob.glob(os.path.join(recruit_dir, "r_*.json"))):
+            recs += json.loads(Path(f).read_text())
+    elif os.environ.get("CFBD_API_KEY", "").strip():
+        from pipeline.nfl_data.prospects import fetch_recruits
+
+        recs = fetch_recruits(list(years))
+    r = pd.DataFrame(recs)
+    if r.empty:
+        return pd.DataFrame(columns=["athlete_id", "key", "year"])
+    r = r[r.get("recruitType", "HighSchool") == "HighSchool"] if "recruitType" in r else r
+    r["athlete_id"] = r.athleteId.astype(str).str.removesuffix(".0")
+    r["key"] = r.name.map(norm_name)
+    return r[["athlete_id", "key", "year"]]
+
+
+def add_youth(t: pd.DataFrame, recruits: pd.DataFrame) -> pd.DataFrame:
+    """yrs_hs = draft year - high-school class, matched by athlete id, else by a unique name; unknown = 4."""
+    by_id = dict(zip(recruits.athlete_id, recruits.year))
+    uniq = recruits.drop_duplicates("key", keep=False)
+    by_name = dict(zip(uniq.key, uniq.year))
+    hs = [by_id.get(pid) or by_name.get(norm_name(n)) for pid, n in zip(t.pid, t.name)]
+    t = t.copy()
+    t["yrs_hs"] = [min(7.0, max(2.0, float(dy - y))) if y else 4.0 for dy, y in zip(t.draft_year, hs)]
+    return t
+
+
+def study_table(data_dir: str | None, nfl_dir: str | None, live_season: int, live_week: int,
+                recruit_dir: str | None = None) -> pd.DataFrame:
     def src(kind: str, season: int) -> str:
         if data_dir:
             return os.path.join(data_dir, {"stats": f"player_stats_{season}.csv", "roster": f"cfb_rosters_{season}.csv"}[kind])
@@ -246,7 +281,7 @@ def study_table(data_dir: str | None, nfl_dir: str | None, live_season: int, liv
         print(f"class {cls}: {sum(1 for r in rows if r['draft_year'] == cls)} of {len(picks)} drafted QB/RB/WR/TE matched to college stats", flush=True)
     t = pd.DataFrame(rows)
     t["y"] = np.log1p(t.par3.clip(lower=0))
-    return t
+    return add_youth(t, load_recruits(recruit_dir, range(FIRST_CLASS - 7, LAST_CLASS - 1)))
 
 
 def fit_all(table: pd.DataFrame, results: Mapping[str, Any]) -> dict[str, Any]:
@@ -302,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--study", action="store_true")
     ap.add_argument("--data", help="folder with player_stats_YYYY.csv, cfb_rosters_YYYY.csv and draft_picks.csv")
     ap.add_argument("--nfl", help="folder with w_YYYY.csv (nflverse stats_player_week)")
+    ap.add_argument("--recruits", help="folder with r_YYYY.json (CFBD /recruiting/players); default: the API with CFBD_API_KEY")
     ap.add_argument("--live-season", type=int, default=2026)
     ap.add_argument("--live-week", type=int, default=15)
     ap.add_argument("--write", action="store_true", help=f"save fitted weights to {WEIGHTS_PATH.name}")
@@ -309,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.study:
         ap.print_help()
         return 0
-    table = study_table(args.data, args.nfl, args.live_season, args.live_week)
+    table = study_table(args.data, args.nfl, args.live_season, args.live_week, args.recruits)
     result = {"backtest": backtest(table), "players": len(table)}
     print(json.dumps(result, indent=1))
     if args.write:

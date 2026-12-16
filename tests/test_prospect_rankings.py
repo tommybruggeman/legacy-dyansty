@@ -94,7 +94,7 @@ def test_qb_needs_round_one_or_two_mock_and_returning_players_drop():
         {"rank": 6, "athlete_id": "9", "name": "Jeremiah Smith", "text": "t", "status": "undecided"},
     ]}
     out = pr.assemble(raw, rows, None)
-    assert [p["name"] for p in out["players"]] == ["QB 1", "QB 2", "QB 4", "Jeremiah Smith"]
+    assert [p["name"] for p in out["players"]] == ["QB 1", "QB 4", "QB 2", "Jeremiah Smith"]   # ordered by mock slot
     assert out["players"][-1]["status"] == "undecided"
 
 
@@ -109,3 +109,24 @@ def test_eligibility_from_high_school_class():
     unknown = _row("2", "Walk On", "QB", class_year=2)
     assert pr.eligible(ok) is True and pr.eligible(unknown) is None
     assert "HS class 2024, eligible" in pr.candidate_text([ok]) and "HS class unknown" in pr.candidate_text([unknown])
+
+
+def test_consensus_averages_mocks_and_orders_the_board():
+    raw = {"mocks": [
+        {"title": "A", "url": "https://a.example", "picks": [{"pick": 3, "name": "Jeremiah Smith"}, {"pick": 10, "name": "Darian Mensah"},
+                                                               {"pick": 20, "name": "Jadan Baugh"}]},
+        {"title": "B", "url": "https://b.example", "picks": [{"pick": 1, "name": "Jeremiah Smith"}, {"pick": 30, "name": "Jadan Baugh"},
+                                                               {"pick": 32, "name": "Nobody Known"}]},
+        {"title": "tiny", "url": "https://c.example", "picks": [{"pick": 1, "name": "Jadan Baugh"}]},   # under 3 players: ignored
+    ], "players": [
+        {"rank": 1, "athlete_id": "3", "name": "Jadan Baugh", "text": "t"},
+        {"rank": 2, "athlete_id": "2", "name": "Darian Mensah", "text": "t"},
+        {"rank": 3, "athlete_id": "1", "name": "Jeremiah Smith", "text": "t"},
+    ]}
+    out = pr.assemble(raw, ROWS, None)
+    assert [p["name"] for p in out["players"]] == ["Jeremiah Smith", "Jadan Baugh", "Darian Mensah"]
+    smith, baugh, mensah = out["players"]
+    assert smith["consensus_pick"] == 2 and smith["mocks_listed"] == 2
+    assert baugh["consensus_pick"] == 25
+    assert mensah["consensus_pick"] == 25 and mensah["mocks_listed"] == 1     # missing from B: 32 + 8 = 40 -> (10 + 40) / 2
+    assert len(out["mocks"]) == 2 and "Avg pick 2" in smith["mock"]

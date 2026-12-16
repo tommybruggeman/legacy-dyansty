@@ -6,17 +6,19 @@
 How an edition is made:
 1. Candidates come from our own college table (nfl_prospects, filled from cfbfastR-data by the NFL data sync): every
    QB/RB/WR/TE with real production this college season (weighted by level of play), plus anyone on last week's board.
-2. One Claude Sonnet 5.5 call reads this week's big boards and mock drafts with web search and ranks the top 20 for a
-   superflex dynasty rookie draft, writing 3-4 sentences on each.
-3. Every ranked player is matched back to our table: the stat line, school, size and headshot come from our data, never
-   the model, and anyone we can't match is dropped. Movement (up, down, new) is measured against last week's edition.
-   Our own prospect model (league_ai/prospect_model.py, fit on the 2016-2024 draft classes) then reorders players within
-   each position: each position keeps the board slots Claude gave it, but who fills them is a 50/50 blend of Claude's
-   order and our model (college stats + mock-draft slot for QBs, mock slot for RB/WR/TE, which is what backtested best).
-   Each candidate also carries our college grade (0-100 vs past drafted players at his position) into the prompt.
-4. The edition is saved to prospect_rankings and shared by every league (it holds no league data).
+   Players our data says aren't draft-eligible (fewer than three years out of high school) are left out.
+2. One Claude Sonnet 5.5 call with web search copies every QB/RB/WR/TE pick from up to 10 recent NFL mock drafts, tags
+   each player senior/declared/undecided/returning, and writes 3-4 sentences on each of its top 30.
+3. Our consensus: we average the mocks ourselves (a mock that skips a player counts him 8 picks after its last pick)
+   and order the board by that average slot. Draft slot was the best predictor at every position in our backtest
+   (league_ai/prospect_model.py, draft classes 2016-2024), and ordering all positions by it did as well as anything.
+4. A QB needs a round 1-2 consensus slot to make the top 20 (one exception): about 2 QBs a class become starters.
+5. Within each position, the order is a 50/50 blend of the consensus and our model (QB rushing/YPA, RB production and
+   youth, WR youth). Every fact shown beside a writeup comes from our table, never the model; returning players drop.
+6. The edition (with each player's consensus slot, so we keep a week-by-week history) is saved to prospect_rankings and
+   shared by every league (it holds no league data).
 
-Cost: about $0.30-0.60 a week (Sonnet 5.5 tokens plus up to 8 web searches at $0.01).
+Cost: about $0.50-0.80 a week (Sonnet 5.5 tokens plus up to 12 web searches at $0.01).
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ MODEL = os.getenv("PROSPECT_MODEL", "claude-sonnet-5-5")
 EFFORT = os.getenv("PROSPECT_EFFORT", "medium")
 POSITIONS = ("QB", "RB", "WR", "TE")
 BOARD_SIZE = 20
-RANK_ASKED = 26            # Claude ranks a few extra so the QB limit and dropped players can be backfilled
+RANK_ASKED = 30            # Claude ranks a few extra so the QB limit and dropped players can be backfilled
 # 2016-2023 classes: ~2 QBs a class became fantasy starters, 13 of 16 were first-round NFL picks, and QBs averaged 3 of a
 # class's 20 best fantasy careers. So a QB needs a round 1-2 mock slot to make the top 20, with one exception allowed.
 QB_MOCK_MAX = 64
@@ -45,7 +47,8 @@ PER_POSITION = 30          # candidates sent per position (by competition-weight
 POWER = {"SEC", "Big Ten", "Big 12", "ACC", "Pac-12", "FBS Independents"}
 GROUP_OF_FIVE = {"American Athletic", "Sun Belt", "Mid-American", "Mountain West", "Conference USA"}
 LEVEL_WEIGHT = {"power": 1.0, "g5": 0.8, "other": 0.55}
-MAX_SEARCHES = 8
+MAX_SEARCHES = 12
+MAX_MOCKS = 10             # mock drafts averaged into our consensus each week
 # Tommy (2026-11-22): the first edition comes out in playoff week 1, Tuesday of NFL week 15. Earlier runs skip.
 FIRST_EDITION = date.fromisoformat(os.getenv("PROSPECT_FIRST_EDITION", "2026-12-15"))
 HEADSHOT = "https://a.espncdn.com/i/headshots/college-football/players/full/{id}.png"
@@ -55,9 +58,14 @@ COLUMNS = ("cfbd_athlete_id, season, name, search_name, position, college, confe
 SYSTEM = """You are the GM of a superflex dynasty fantasy football league writing the weekly Prospect Power Rankings: the top
 20 offensive prospects (QB, RB, WR, TE) for next spring's NFL draft, ranked for a superflex rookie draft.
 
-Use web search to read this week's dynasty rookie big boards and the newest NFL mock drafts (a few searches are enough).
-Rank for fantasy value in superflex: NFL draft capital, college production and role, age and size, and what the boards
-say. Quarterbacks gain value in superflex. Only rank players eligible for the coming NFL draft.
+Use web search to find the 10 newest full NFL mock drafts you can (published in the last few weeks, from different
+outlets: ESPN, The Athletic, CBS, NFL.com, PFF, The Ringer, Yahoo, Bleacher Report, Pro Football Network, Draft
+Network and the like), plus a dynasty rookie big board or two. For every mock you read, copy every QB, RB, WR and TE it
+has, with the overall pick number exactly as written. We average the mocks into our own consensus and order the board
+from it, so copy them faithfully; never guess a pick.
+
+Then rank the top players for a superflex rookie draft as your own view (NFL draft capital, college production and
+role, age and size, the boards). Quarterbacks gain value in superflex. Only rank players eligible for the coming draft.
 
 Eligibility: a player is eligible once he is three years out of high school. The class in the candidate list is the
 roster year and does NOT show redshirts, so a listed "So" is often a redshirt sophomore who is eligible. Go by the
@@ -84,6 +92,8 @@ Reply with only a JSON object, no other text:
 {"headline": "<at most 90 characters>",
  "dek": "<one sentence on this week's story>",
  "lede": "<2-3 sentences opening the article>",
+ "mocks": [{"title": "<outlet · author>", "url": "<url you read>", "date": "<YYYY-MM-DD>", "rounds": <rounds it covers>,
+            "picks": [{"pick": <overall pick>, "name": "<player>"}]}],
  "players": [{"rank": 1, "athlete_id": "<id from the list>", "name": "<name>", "role": "<2-4 words, e.g. Alpha WR1>",
               "tags": ["<0-2 of: Rising, Falling, Injury, Consensus No. 1>"], "mock": "<e.g. Pick 12 · Jets, or Not in mocks>",
               "mock_pick": <his average overall pick in this week's mock drafts as a number, or null if not in mocks>,
@@ -294,64 +304,129 @@ def blend_within_position(players: list[dict[str, Any]], values: dict[str, float
     return [p for p in out if p is not None]
 
 
+def consensus(raw_mocks: list[dict[str, Any]], resolve: Any) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Our own consensus from the mock drafts Claude read: each player's average overall pick across every mock.
+
+    A mock that leaves a player out counts him at its last pick + 8 (a one-round mock that skips him says "after 32"),
+    so a player in 2 of 10 mocks doesn't look like a top-10 pick. resolve(name) -> athlete id or None.
+    Returns ({athlete id: {"pick", "listed", "mocks"}}, the mocks used with title/url/date)."""
+    used: list[dict[str, Any]] = []
+    listed: list[dict[str, float]] = []
+    last: list[float] = []
+    for m in raw_mocks or []:
+        picks: dict[str, float] = {}
+        deepest, entries = 0.0, 0
+        for e in m.get("picks") or []:
+            try:
+                pick = float(e.get("pick"))
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= pick <= 300:
+                continue
+            deepest, entries = max(deepest, pick), entries + 1
+            aid = resolve(str(e.get("name") or ""))
+            if aid and aid not in picks:
+                picks[aid] = pick
+        url = str(m.get("url") or "")
+        if entries < 3 or not picks or not url.startswith("https://"):
+            continue
+        used.append({"title": str(m.get("title") or "")[:120], "url": url, "date": str(m.get("date") or "")[:20], "rounds": m.get("rounds")})
+        listed.append(picks)
+        last.append(deepest)
+        if len(used) == MAX_MOCKS:
+            break
+    out: dict[str, dict[str, Any]] = {}
+    everyone = {aid for picks in listed for aid in picks}
+    for aid in everyone:
+        vals = [picks.get(aid, deepest + 8) for picks, deepest in zip(listed, last)]
+        out[aid] = {"pick": round(sum(vals) / len(vals), 1), "listed": sum(1 for picks in listed if aid in picks), "mocks": len(listed)}
+    return out, used
+
+
 def assemble(raw: dict[str, Any], rows: list[dict[str, Any]], prev: dict[str, Any] | None,
              features: dict[str, dict[str, Any]] | None = None, weights: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Match the model's board back to our table; our data supplies every fact shown beside the writeup."""
+    """Build the board. Order: our consensus mock slot (draft slot is the best predictor we found for every position),
+    then within each position a 50/50 blend with our model (college stats + youth). Claude only supplies the writeups and
+    the mock drafts it read; every fact shown beside a writeup comes from our table."""
     by_id = {str(r["cfbd_athlete_id"]): r for r in rows}
     by_name: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         by_name.setdefault(_norm(r["name"]), []).append(r)
-    prev_rank = {str(p.get("athlete_id")): int(p["rank"]) for p in ((prev or {}).get("data") or {}).get("players", [])}
-    players: list[dict[str, Any]] = []
+
+    def resolve(name: str, aid: str = "") -> str | None:
+        if aid and aid in by_id:
+            return aid
+        named = by_name.get(_norm(name), [])
+        return str(named[0]["cfbd_athlete_id"]) if len(named) == 1 else None
+
+    cons, mocks_used = consensus(raw.get("mocks") or [], resolve)
+    prev_data = (prev or {}).get("data") or {}
+    prev_rank = {str(p.get("athlete_id")): int(p["rank"]) for p in prev_data.get("players", [])}
+    prev_cons = {str(p.get("athlete_id")): p.get("consensus_pick") for p in prev_data.get("players", [])}
+
+    cands: list[dict[str, Any]] = []
     seen: set[str] = set()
-    mocks: dict[str, float | None] = {}
-    qb_exceptions = 0
     for p in sorted(raw.get("players") or [], key=lambda x: _n(x.get("rank")) or 99):
-        r = by_id.get(str(p.get("athlete_id") or ""))
-        if r is None:
-            named = by_name.get(_norm(str(p.get("name") or "")), [])
-            r = named[0] if len(named) == 1 else None
-        if r is None or str(r["cfbd_athlete_id"]) in seen or not str(p.get("text") or "").strip():
-            continue
-        aid = str(r["cfbd_athlete_id"])
+        aid = resolve(str(p.get("name") or ""), str(p.get("athlete_id") or ""))
         status = str(p.get("status") or "").lower()
-        if status == "returning":
+        if aid is None or aid in seen or not str(p.get("text") or "").strip() or status == "returning":
             continue
-        mock = _mock_pick(p)
-        if r["position"] == "QB" and not (mock and mock <= QB_MOCK_MAX):
+        seen.add(aid)
+        r = by_id[aid]
+        c = cons.get(aid) or {}
+        tags = [t for t in (p.get("tags") or []) if t in ("Rising", "Falling", "Injury", "Consensus No. 1")][:2]
+        cands.append({
+            "athlete_id": aid, "name": r["name"], "pos": r["position"], "school": r.get("college") or "",
+            "size": size_line(r), "line": stat_line(r), "role": str(p.get("role") or "")[:40], "tags": tags,
+            "mock": (f"Avg pick {c['pick']:g} · {c['listed']}/{c['mocks']} mocks" if c.get("listed") else str(p.get("mock") or "Not in mocks"))[:48],
+            "boards": str(p.get("boards") or "")[:40], "text": str(p["text"]).strip(), "photo": HEADSHOT.format(id=aid),
+            "ai_rank": len(cands) + 1, "status": status if status in STATUSES else "",
+            "consensus_pick": c.get("pick") if c.get("listed") else None, "mocks_listed": c.get("listed", 0),
+            "consensus_was": prev_cons.get(aid),
+            "slot": c.get("pick") if c.get("listed") else _mock_pick(p),   # Claude's own read only if no mock we kept has him
+        })
+
+    # 1. our consensus order (players no mock has yet follow, in Claude's order)
+    cands.sort(key=lambda p: (p["slot"] is None, p["slot"] or 0, p["ai_rank"]))
+    # 2. QB limit: a QB needs a round 1-2 consensus slot, one exception allowed
+    kept: list[dict[str, Any]] = []
+    qb_exceptions = 0
+    for p in cands:
+        if p["pos"] == "QB" and not (p["slot"] and p["slot"] <= QB_MOCK_MAX):
             if qb_exceptions >= QB_EXCEPTIONS:
                 continue
             qb_exceptions += 1
-        seen.add(aid)
-        mocks[aid] = mock
-        tags = [t for t in (p.get("tags") or []) if t in ("Rising", "Falling", "Injury", "Consensus No. 1")][:2]
-        players.append({
-            "rank": len(players) + 1, "athlete_id": aid, "name": r["name"], "pos": r["position"], "school": r.get("college") or "",
-            "size": size_line(r), "line": stat_line(r), "role": str(p.get("role") or "")[:40], "tags": tags,
-            "mock": str(p.get("mock") or "")[:40], "boards": str(p.get("boards") or "")[:40], "text": str(p["text"]).strip(),
-            "photo": HEADSHOT.format(id=aid), "ai_rank": len(players) + 1,
-            "status": status if status in STATUSES else "",
-        })
-        if len(players) == BOARD_SIZE:
-            break
+        kept.append(p)
+    players = kept[:BOARD_SIZE]
+    # 3. within each position, blend with our model
     if features and weights:
         from league_ai import prospect_model as pm
 
-        values = {aid: pm.model_value(features[aid], weights, mocks.get(aid)) if aid in features else None for aid in mocks}
+        values = {}
+        for p in players:
+            f = features.get(p["athlete_id"])
+            values[p["athlete_id"]] = pm.model_value({**f, **youth(by_id[p["athlete_id"]])}, weights, p["slot"]) if f else None
         players = blend_within_position(players, values)
         for p in players:
-            if p["athlete_id"] in features:
-                g = pm.college_grade(features[p["athlete_id"]], weights)
-                if g is not None:
-                    p["college_grade"] = int(g)
+            f = features.get(p["athlete_id"])
+            g = pm.college_grade({**f, **youth(by_id[p["athlete_id"]])}, weights) if f else None
+            if g is not None:
+                p["college_grade"] = int(g)
     for i, p in enumerate(players):
         rank = i + 1
         was = prev_rank.get(p["athlete_id"])
+        p.pop("slot", None)
         p.update({"rank": rank, "was": was, "move": "new" if was is None else "up" if was > rank else "down" if was < rank else "same"})
     sources = [{"title": str(s.get("title") or "")[:120], "url": str(s.get("url") or "")} for s in (raw.get("sources") or [])
                if str(s.get("url") or "").startswith("https://")][:8]
     return {"headline": str(raw.get("headline") or "Prospect Power Rankings")[:110], "dek": str(raw.get("dek") or ""),
-            "lede": str(raw.get("lede") or ""), "players": players, "sources": sources}
+            "lede": str(raw.get("lede") or ""), "players": players, "sources": sources, "mocks": mocks_used}
+
+
+def youth(r: dict[str, Any]) -> dict[str, Any]:
+    """Years from high school to the draft (fewer = younger). Unknown (walk-ons, no recruiting record): 4, the norm."""
+    ry, season = r.get("recruit_year"), r.get("season")
+    return {"yrs_hs": min(7.0, max(2.0, float(int(season) + 1 - int(ry)))) if ry and season else 4.0}
 
 
 def live_features(season: int) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
@@ -392,7 +467,7 @@ def run(client: Any, ai: Any, *, dry_run: bool = False, today: date | None = Non
 
         for r in cands:
             f = features.get(str(r["cfbd_athlete_id"]))
-            g = pm.college_grade(f, weights) if f else None
+            g = pm.college_grade({**f, **youth(r)}, weights) if f else None
             if g is not None:
                 grades[str(r["cfbd_athlete_id"])] = g
     try:  # no table yet (migration not run): stop before spending anything
