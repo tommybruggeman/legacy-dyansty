@@ -573,6 +573,7 @@ function Playoffs({ data }: { data: HomeData }) {
   const mine = data.players?.me ?? [];
   const pg = data.playoff_game;
   const tuesday = data.weekday === 1 && !!data.recap?.game?.me;
+  const prospects = data.weekday != null && data.weekday >= 1 && data.weekday <= 5;
   return (
     <>
       {tuesday ? <RecapHero data={data} /> : pg ? <PlayoffHero data={data} pg={pg} /> : data.playoff_bye ? <ByeHero data={data} /> : null}
@@ -583,10 +584,11 @@ function Playoffs({ data }: { data: HomeData }) {
       {/* Shotgun watch stays live all through the playoffs: every team still scores and last place still shotguns. */}
       {data.draft_board ? <DraftBoard board={data.draft_board} /> : null}
       {/* Prospect Power Rankings come out Tuesday; the card shows Tuesday through Saturday, off the game days. */}
-      {data.weekday != null && data.weekday >= 1 && data.weekday <= 5 ? <ProspectCard /> : null}
+      {prospects ? <ProspectCard /> : null}
       {data.bottom ? <GameDayBottom bottom={data.bottom} week={data.week} /> : null}
       <AskBar placeholder="Who should I start this week?" />
-      {!pg && data.standings?.length ? <Standings rows={data.standings} playoffTeams={data.playoff_teams} /> : null}
+      {/* No standings in the playoffs (Tommy, 2026-12-16): a team with no game this week gets the Prospect Power Rankings there instead. */}
+      {!pg && !prospects ? <ProspectCard /> : null}
     </>
   );
 }
