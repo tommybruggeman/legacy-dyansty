@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Iterable, Mapping
 
-OUT = {"Out", "IR", "PUP", "NFI", "Sus", "Suspended"}
+OUT = {"Out", "IR", "PUP", "NFI", "Sus", "Suspended", "Away", "Retired"}
 # Of an out player's projected work, the share his teammates at the same position pick up; the rest goes to other
 # positions or simply isn't there (a backup quarterback throws for less, a committee leaves carries to the QB and receivers).
 ABSORB = {"QB": 0.8, "RB": 0.8, "WR": 0.65, "TE": 0.6}

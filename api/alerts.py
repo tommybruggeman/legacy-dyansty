@@ -44,7 +44,7 @@ KINDS: dict[str, str] = {
 KIND_NOTES: dict[str, str] = {
     "lineup": "A starter is out for the season, on bye, or a slot is empty, before kickoff.",
     "injury": "A starter is ruled out, or inactive 30 minutes before kickoff.",
-    "status": "Any of your players' status changes: Questionable, Doubtful, Out, IR, PUP, or back to healthy.",
+    "status": "Any of your players' status changes: Questionable, Doubtful, Out, IR, PUP, away from the team, retired, or back to healthy.",
     "results": "Your matchup result once the week's last game ends.",
     "stat_fix": "A stat correction changed your score.",
     "waivers": "Wednesday and Sunday mornings, after waivers run.",
@@ -172,10 +172,15 @@ def inactive(*, week: int, name: str, player_id: str, sub: Mapping[str, Any] | N
 
 # Status alerts (Tommy, 2026-11-18): title says it all ("\U0001f6d1 Mike Evans is Out"), body is one sentence from the injury report.
 STATUS_EMOJI = {"Healthy": "\u2705", "Questionable": "\u26a0\ufe0f", "Doubtful": "\U0001f7e0", "Out": "\U0001f6d1", "DTD": "\u23f3",
-                "IR": "\U0001f3e5", "PUP": "\U0001fa7c", "NFI": "\U0001fa7c", "Sus": "\u26d4"}
+                "IR": "\U0001f3e5", "PUP": "\U0001fa7c", "NFI": "\U0001fa7c", "Sus": "\u26d4", "Away": "\U0001f6aa",
+                "Retired": "\U0001f44b"}
 STATUS_NAME = {"Healthy": "Healthy", "Questionable": "Questionable", "Doubtful": "Doubtful", "Out": "Out", "DTD": "Day-to-day",
-               "IR": "IR", "PUP": "PUP", "NFI": "NFI", "Sus": "Suspended"}
+               "IR": "IR", "PUP": "PUP", "NFI": "NFI", "Sus": "Suspended", "Away": "away from the team", "Retired": "retired"}
 _ON = {"IR", "PUP", "NFI"}  # "is on IR", not "is IR"
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _is(status: str) -> str:
@@ -192,6 +197,12 @@ def _status_sentence(c: Mapping[str, Any]) -> str:
         return "He's off the injury report."
     if to == "Sus":
         return "He's suspended by the NFL."
+    if to == "Retired":
+        return "He's on the NFL's retired list."
+    if to == "Away":
+        if c.get("source") == "news":
+            return "Reports say he's stepping away from football. Not official yet."
+        return "He's away from the team."
     return f"He's listed with a {part} injury." if part else "No injury listed yet."
 
 
@@ -204,13 +215,14 @@ def status_change(*, changes: list[Mapping[str, Any]], names: Mapping[str, str])
         c = changes[0]
         name = names.get(c["sleeper_id"], "Your player")
         emoji = STATUS_EMOJI.get(c["to_status"], "\U0001fa79")
-        return Alert("status", f"status:{ids}", f"{emoji} {name} is {_is(c['to_status'])}",
+        what = "may be stepping away" if c["to_status"] == "Away" and c.get("source") == "news" else f"is {_is(c['to_status'])}"
+        return Alert("status", f"status:{ids}", f"{emoji} {name} {what}",
                      _status_sentence(c), health_url(c["sleeper_id"]))
     lines = []
     for c in changes[:4]:
-        part = _part(c) if c["to_status"] not in ("Healthy", "Sus") else ""
+        part = _part(c) if c["to_status"] not in ("Healthy", "Sus", "Away", "Retired") else ""
         lines.append(f"{STATUS_EMOJI.get(c['to_status'], chr(0x1fa79))} {names.get(c['sleeper_id'], 'Player')}: "
-                     f"{STATUS_NAME.get(c['to_status'], c['to_status'])}" + (f" ({part})" if part else ""))
+                     f"{_cap(STATUS_NAME.get(c['to_status'], c['to_status']))}" + (f" ({part})" if part else ""))
     if len(changes) > 4:
         lines.append(f"and {len(changes) - 4} more")
     return Alert("status", f"status:{ids}", f"\U0001f4cb {len(changes)} of your players changed status", "\n".join(lines), LINEUP_URL)

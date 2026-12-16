@@ -40,7 +40,7 @@ from api import alerts, apns, home, league, lineups, player_status, playoffs  # 
 
 SEEDED = "alerts-seeded"
 OUT = {"out"}
-OFF_ROSTER = {"ir": "on IR", "sus": "suspended", "pup": "on PUP", "nfi": "on NFI", "na": "not active"}
+OFF_ROSTER = {"ir": "on IR", "sus": "suspended", "pup": "on PUP", "nfi": "on NFI", "na": "not active", "away": "reported stepping away", "retired": "retired"}
 NOT_HEALTHY = OUT | set(OFF_ROSTER) | {"doubtful"}
 INACTIVE_LEAD = timedelta(minutes=35)
 UPGRADE_LEAD = timedelta(minutes=80)   # inactives come out ~90 minutes before kickoff

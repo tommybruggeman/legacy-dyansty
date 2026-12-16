@@ -15,7 +15,8 @@ What we keep:
                        read the fresh status (the nightly Sleeper players loader no longer overwrites them once this
                        table has rows)
 
-A player on a roster with no injury listed, or on no roster at all, is Healthy. Prints counts only (the repo and its Actions logs are public).
+A player on a roster with no injury listed, or on no roster at all, is Healthy, except a Retired player stays Retired
+once he drops off his roster, and a player flagged by api.player_news (headlines say he's stepping away) shows Away. Prints counts only (the repo and its Actions logs are public).
 """
 from __future__ import annotations
 
@@ -38,9 +39,13 @@ HEALTHY = "Healthy"
 OWN_COLUMNS = ("injury_status", "injury_body_part")  # nfl_players columns this module writes
 COLUMNS = ("sleeper_id", "espn_id", "status", "body_part", "pending", "pending_since", "since", "checked_at")
 # Our labels are the short tags the app, website and GM already read in nfl_players.injury_status.
-LABELS = ("Questionable", "Doubtful", "Out", "IR", "PUP", "NFI", "Sus", "DTD")
+# Away: away from the team (reported stepping away, left the squad, did not report, exempt). Retired: on the
+# Reserve/Retired list. Both mean he won't play; neither is an injury.
+LABELS = ("Questionable", "Doubtful", "Out", "IR", "PUP", "NFI", "Sus", "DTD", "Away", "Retired")
 WORDS = {"Questionable": "Questionable", "Doubtful": "Doubtful", "Out": "Out", "IR": "Injured reserve", "PUP": "PUP list",
-         "NFI": "Non-football injury list", "Sus": "Suspended", "DTD": "Day-to-day", HEALTHY: "Healthy"}
+         "NFI": "Non-football injury list", "Sus": "Suspended", "DTD": "Day-to-day", "Away": "Away from the team",
+         "Retired": "Retired", HEALTHY: "Healthy"}
+AWAY_WORDS = ("left squad", "did not report", "exempt", "personal", "away from team", "leave of absence")
 
 
 def _text(v: Any) -> str:
@@ -52,6 +57,10 @@ def label(raw: Any) -> str:
     s = re.sub(r"[^a-z]+", " ", _text(raw).lower()).strip()
     if not s or s in {"active", "healthy", "none", "probable"}:
         return HEALTHY
+    if "retire" in s:
+        return "Retired"
+    if any(w in s for w in AWAY_WORDS):
+        return "Away"
     if "reserve" in s or s in {"ir", "ir r", "injured"} or s.startswith("ir "):
         return "NFI" if "non football" in s or "nfi" in s else "IR"
     if "physically unable" in s or s.startswith("pup"):
@@ -93,7 +102,7 @@ def _entry(e: Mapping[str, Any]) -> dict[str, Any]:
     fs = details.get("fantasyStatus") or {}
     fantasy = label(fs.get("abbreviation") or fs.get("description"))
     status = label(e.get("status"))
-    if fantasy in {"IR", "PUP", "NFI", "Sus"} and status in {"Out", HEALTHY, "IR"}:
+    if fantasy in {"IR", "PUP", "NFI", "Sus", "Away", "Retired"} and status in {"Out", HEALTHY, "IR"}:
         status = fantasy
     return {"status": status, "body_part": body_part(details), "date": _text(e.get("date"))}
 
@@ -117,6 +126,10 @@ def roster_entries(payloads: Iterable[Mapping[str, Any]]) -> dict[str, dict[str,
                 injuries = [i for i in a.get("injuries") or [] if isinstance(i, dict)]
                 latest = max(injuries, key=lambda i: _text(i.get("date")), default=None)
                 got = _entry(latest) if latest else {"status": HEALTHY, "body_part": "", "date": ""}
+                st = a.get("status") if isinstance(a.get("status"), dict) else {}
+                listed = label(st.get("name") or st.get("type"))
+                if listed in {"Away", "Retired"}:  # the roster's own designation beats an old injury entry
+                    got = {**got, "status": listed}
                 out[espn_id] = {**got, "name": _text(a.get("fullName")) or _text(a.get("displayName")), "position": pos, "team": team}
     return out
 
@@ -170,7 +183,9 @@ def fetch_feed(get: Callable[[str], Any], cache: dict[str, Any] | None = None) -
 
 # How bad each status is: a change to a worse one is news the moment it shows (no second look); a change toward
 # healthy waits for a second read, since that's what a feed blip looks like.
-SEVERITY = {HEALTHY: 0, "DTD": 1, "Questionable": 2, "Doubtful": 3, "Out": 4, "IR": 5, "PUP": 5, "NFI": 5, "Sus": 5}
+SEVERITY = {HEALTHY: 0, "DTD": 1, "Questionable": 2, "Doubtful": 3, "Out": 4, "IR": 5, "PUP": 5, "NFI": 5, "Sus": 5,
+            "Away": 5, "Retired": 6}
+STICKY = {"Retired"}  # a retired player drops off his roster: missing from the feed keeps him Retired, not Healthy
 
 
 def worse(new: str, old: str) -> bool:
@@ -191,6 +206,8 @@ def step(rows: Mapping[str, Mapping[str, Any]], feed: Mapping[str, Mapping[str, 
         held = rows.get(sid) or {}
         seen = feed.get(sid)
         now_status = seen["status"] if seen else HEALTHY
+        if not seen and _text(held.get("status")) in STICKY:
+            continue
         part = (seen or {}).get("body_part") or ""
         if not part and now_status != HEALTHY:  # the feed dropped the injury: keep the one we had
             part = _text((rows.get(sid) or {}).get("body_part"))
@@ -341,6 +358,10 @@ def refresh(client: Any, get: Callable[[str], Any], now: datetime | None = None,
         changes = logged
     final = {sid: (_text(r.get("status")) or HEALTHY, _text(r.get("body_part"))) for sid, r in held.items()}
     final.update({u["sleeper_id"]: (u["status"], _text(u.get("body_part"))) for u in updates if "since" in u})
+    from api import player_news
+    for sid in player_news.active(client):  # reported stepping away (headlines): Away until official news says otherwise
+        if (final.get(sid) or (HEALTHY, ""))[0] != "Retired":
+            final[sid] = ("Away", (final.get(sid) or (HEALTHY, ""))[1])
     fixed = reconcile(client, final)
     print(f"player status: {len(entries)} on the report, {len(ids)} matched, {len(changes)} changes, {fixed} player rows set"
           f"{' (first read)' if first else ''}", flush=True)

@@ -672,6 +672,8 @@ export type PlayerPage = {
     // This week's call: chance he plays and the Official / Reported / Our call row (not for healthy or IR players).
     call?: { pct: number; verdict: string; why: string | null; official: string | null; reported: string | null; reported_date: string | null; ours: string } | null;
     summary?: { text: string; date: string | null; source: string } | null; // "Where he's at"
+    // Away (reported stepping away / left the team) or Retired: the headlines behind it, shown instead of the injury sheet.
+    away?: { status: string; official: boolean | null; since: string | null; headlines: { title: string; source: string; url: string | null; at: string }[] } | null;
   };
   role?: { chips: { slot: string; name: string; share: number; me: boolean }[]; rows: { label: string; value: string }[] } | null;
   rest_of_season?: {
