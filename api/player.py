@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from api import cache, nfl_live, player_cards, projections, props, sleeper
 from api.home import EASTERN
 from api.teams import _f, _text
-from league_ai import injury_outlook
+from league_ai import injury_outlook, news_timeline
 from league_ai.nfl_data import (
     add_weather,
     bye_weeks_from_games,
@@ -669,6 +669,15 @@ def injury_report(h: dict[str, Any], log: list[dict[str, Any]], schedule: dict[i
     }
 
 
+def news_return(espn: dict[str, Any] | None, games: list[dict[str, Any]], team: str | None) -> dict[str, Any] | None:
+    """When the latest news says he's due back (coach / reporter timeline), as his team's game week."""
+    espn = espn or {}
+    if not team:
+        return None
+    return news_timeline.read(espn.get("short_comment"), espn.get("long_comment"), espn.get("reported_at"), games, team,
+                              datetime.now(EASTERN).date(), code=team_code)
+
+
 def injury_name(meta: dict[str, Any], espn: dict[str, Any] | None, practice: list[dict[str, Any]]) -> str | None:
     """The body part to compare against past absences: this week's report first, then ESPN, then Sleeper."""
     latest = practice[0] if practice else {}
@@ -874,7 +883,11 @@ def page_extras(
     if upcoming and not upcoming.get("bye") and is_out:
         upcoming["out"] = h.get("status")  # on IR / ruled out: no projection to show
         upcoming["projected"] = None
-    h["call"] = _safe(lambda: player_cards.play_call(h, pos, got["espn"], got["rates"] or {}, player_cards.game_date((upcoming or {}).get("kickoff"))), None)
+    h["news_return"] = _safe(lambda: news_return(got["espn"], games, team), None) if not h.get("healthy") else None
+    espn_for_call = got["espn"]
+    if h.get("news_return") and news_timeline.return_date(h["news_return"]):
+        espn_for_call = {**(got["espn"] or {}), "return_date": news_timeline.return_date(h["news_return"])}  # the news is newer than ESPN's date
+    h["call"] = _safe(lambda: player_cards.play_call(h, pos, espn_for_call, got["rates"] or {}, player_cards.game_date((upcoming or {}).get("kickoff"))), None)
     h["summary"] = player_cards.news_summary(got["espn"]) if not h.get("healthy") else None
     if _text(h.get("status")) in ("Away", "Retired"):  # stepping away / retired: the headlines, not an injury sheet
         from api import player_news

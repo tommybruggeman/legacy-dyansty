@@ -113,6 +113,7 @@ export function InjuryReport({ h }: { h: Health }) {
   const injury = [h.detail, r?.detail && r.detail.toLowerCase() !== (h.detail ?? '').toLowerCase() ? r.detail : null].filter(Boolean).join(' · ');
   const est = r?.estimate?.past_usual ? 'Past the usual time out' : weeks(r?.estimate?.weeks);
   const call = h.call ?? null;
+  const news = h.news_return ?? null;
   const summaryText = h.summary?.text ?? r?.news?.text ?? h.update;
   const summaryDate = shortDate(h.summary?.date ?? r?.news?.date);
 
@@ -192,8 +193,22 @@ export function InjuryReport({ h }: { h: Health }) {
               {h.estimate ? <Text style={styles.note}>{h.estimate.text}</Text> : null}
             </Row>
           ) : null}
+          {news ? (
+            <Row label="Latest news">
+              <Text style={[styles.value, styles.strong]}>
+                {news.label}
+                {news.game ? <Text style={styles.value}>{` · ${news.game.home ? 'vs' : '@'} ${news.game.opp}${shortDate(news.game.date) ? `, ${shortDate(news.game.date)}` : ''}`}</Text> : null}
+              </Text>
+              <Text style={styles.note}>
+                {[news.not_weeks?.length ? `Not Week ${news.not_weeks.join(' or ')}` : null, `${news.source}${shortDate(news.as_of) ? ` · ${shortDate(news.as_of)}` : ''}`].filter(Boolean).join(' · ')}
+              </Text>
+            </Row>
+          ) : null}
           {h.return ? (
-            <Row label="ESPN estimate"><Text style={styles.value}>Back {shortDate(h.return) ?? h.return}</Text></Row>
+            <Row label="ESPN estimate">
+              <Text style={styles.value}>Back {shortDate(h.return) ?? h.return}</Text>
+              {news && news.kind !== 'season' ? <Text style={styles.note}>ESPN's date moves slower than the news</Text> : null}
+            </Row>
           ) : null}
         </View>
       )}

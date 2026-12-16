@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Any, Callable, Iterable, Mapping
 
 from league_ai import injury_outlook as io
+from league_ai import news_timeline
 from league_ai.nfl_data import _cached, add_weather, bye_weeks, current_week_from_games, defense_vs_position, matchup_label, matchup_note, season_games, season_stat_rows, team_code, total_multiplier, week_matchups, weather_text
 from league_ai.team_context import schedule_outlook, team_context
 from league_ai.tools import ToolRegistry, ToolSpec
@@ -418,7 +419,7 @@ class NflData:
             position=p.get("position"), injury=injury, official_status=(official or {}).get("report_status") or latest_day.get("game_status"),
             official_practice=latest_day.get("practice") or (official or {}).get("practice_status"),
             sleeper_status=p.get("injury_status") or (p.get("status") if str(p.get("status") or "").lower() in ("injured reserve", "physically unable to perform") else None),
-            sleeper_practice=p.get("practice_participation"), espn_status=(raw or {}).get("status"), return_date=(raw or {}).get("return_date"), game_date=gameday,
+            sleeper_practice=p.get("practice_participation"), espn_status=(raw or {}).get("status"), return_date=news_timeline.return_date(self.news_return(p, raw or {})) or (raw or {}).get("return_date"), game_date=gameday,
             comments=io.comment_signal((raw or {}).get("short_comment"), (raw or {}).get("long_comment"), p.get("practice_description")), rates=self.play_rates(),
             absence=typical, games_missed_so_far=int(open_ep["games_missed"]) if open_ep else None)
         if out:
@@ -428,6 +429,18 @@ class NflData:
             if typical:
                 out["typical_time_missed"] = f"{typical['median_games_missed']:g} games median ({typical['middle_half']}) for a {injury} across {typical['absences']} {typical['scope']}"
         return out
+
+    def news_return(self, p: Mapping[str, Any], espn: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+        """When the latest news (coach / reporter timeline) says he's due back, as his team's game week. None when it says nothing."""
+        raw = espn if espn is not None else self._espn_row(p)
+        season = self.schedule_season()
+        if not raw or not season or not p.get("team") or not news_timeline.is_hurt(p.get("injury_status"), raw.get("status")):
+            return None
+        try:
+            return news_timeline.read(raw.get("short_comment"), raw.get("long_comment"), raw.get("reported_at"),
+                                      season_games(self.client, season), p.get("team"), code=team_code)
+        except Exception:
+            return None
 
     def _espn_row(self, p: Mapping[str, Any]) -> dict[str, Any] | None:
         try:
@@ -747,6 +760,9 @@ def _profile_dict(data: NflData, p: dict[str, Any], include_market: bool = True)
     injury = data.injury(p.get("sleeper_id"), p.get("full_name"))
     if injury:
         out["injury_report"] = with_live_status(injury, p.get("injury_status"))
+        news = data.news_return(p)
+        if news:
+            out["injury_report"]["news_timeline"] = news
     elif p.get("injury_status"):
         out["injury_report"] = {"status": p.get("injury_status"), "injury": out["injury_note"], "estimated_return": None, "source": LIVE_SOURCE}
     if str(p.get("injury_status") or "") in ("Away", "Retired"):
@@ -792,9 +808,12 @@ def tool_get_injury_report(data: NflData, name: str, position: str | None = None
         "practice_this_week": data.practice_this_week(p),
         "history": data.practice_history(p.get("sleeper_id"), p.get("gsis_id")),
         "how_to_read": "practice_this_week is this week's report day by day (DNP / Limited / Full) and is the best short-term signal: a DNP -> Limited -> Full trend means he's trending to play; "
-                       "history.this_season_weekly is only each past week's final practice. estimated_return is ESPN's projection and moves; weeks_out per season shows durability. "
+                       "history.this_season_weekly is only each past week's final practice. estimated_return is ESPN's projection and moves; news_timeline is the return timeline read from the latest coach / reporter news (week of his first game back) and wins over estimated_return when they differ; weeks_out per season shows durability. "
                        "chance_to_play_this_week is built from how often players with the same tag and practice actually played, nudged by the news, ESPN's return date and the usual recovery time.",
     }
+    news = data.news_return(p) if current else None
+    if news:
+        out["news_timeline"] = news
     if p.get("injury_start_date") or p.get("practice_participation"):
         out["status_now"].update({"injury_since": p.get("injury_start_date"), "practice": p.get("practice_participation"), "practice_note": p.get("practice_description")})
     play = data.play_outlook(p)
@@ -821,7 +840,8 @@ def tool_get_return_outlook(data: NflData, name: str, position: str | None = Non
     out: dict[str, Any] = {"name": p.get("full_name"), "position": pos, "nfl_team": p.get("team"), "week": week,
                            "injury_now": {k: v for k, v in {"status_now": p.get("injury_status") or p.get("status"), "body_part": injury, "espn_status": (espn or {}).get("status"),
                                                               "espn_detail": (espn or {}).get("detail"), "espn_estimated_return": (espn or {}).get("return_date"),
-                                                              "latest_news": (espn or {}).get("short_comment"), "practice": p.get("practice_participation")}.items() if v}}
+                                                              "latest_news": (espn or {}).get("short_comment"), "practice": p.get("practice_participation"),
+                                                              "news_timeline": data.news_return(p, espn) if espn else None}.items() if v}}
     if not ep:
         out["note"] = "No absence on file for him (the nightly injury history may not have run yet, or he hasn't missed a game). Comps below use his listed injury."
     else:

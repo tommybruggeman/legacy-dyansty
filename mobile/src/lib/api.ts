@@ -672,6 +672,18 @@ export type PlayerPage = {
     // This week's call: chance he plays and the Official / Reported / Our call row (not for healthy or IR players).
     call?: { pct: number; verdict: string; why: string | null; official: string | null; reported: string | null; reported_date: string | null; ours: string } | null;
     summary?: { text: string; date: string | null; source: string } | null; // "Where he's at"
+    // Return timeline read from the latest coach / reporter news ("Aiming for Week 16"); newer than ESPN's date.
+    news_return?: {
+      kind: 'season' | 'back' | 'not_before' | 'range';
+      label: string;
+      week?: number;
+      weeks?: [number, number];
+      not_weeks?: number[];
+      sure?: 'expected' | 'aiming' | 'possible';
+      game?: { week: number; date: string | null; opp: string; home: boolean };
+      as_of?: string;
+      source: string;
+    } | null;
     // Away (reported stepping away / left the team) or Retired: the headlines behind it, shown instead of the injury sheet.
     away?: { status: string; official: boolean | null; since: string | null; headlines: { title: string; source: string; url: string | null; at: string }[] } | null;
   };
