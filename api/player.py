@@ -516,8 +516,11 @@ DAY_PRACTICE = {"DNP": "Did not practice", "Limited": "Limited practice", "Full"
 
 def health(
     meta: dict[str, Any], espn: dict[str, Any] | None, practice: list[dict[str, Any]], episodes: list[dict[str, Any]], season: int,
-    estimate: dict[str, Any] | None = None, days: list[dict[str, Any]] | None = None,
+    estimate: dict[str, Any] | None = None, days: list[dict[str, Any]] | None = None, current_week: int | None = None,
 ) -> dict[str, Any]:
+    """current_week is the NFL week his team plays next. A practice report older than last week's is left
+    out: a player on IR drops off the weekly report, so his newest one can be months old (Week 5 for a
+    Week 6 injury) and would read as this week's."""
     status = _text(meta.get("injury_status")) or _text((espn or {}).get("status"))
     if status.lower() in HEALTHY:
         status = ""
@@ -546,6 +549,8 @@ def health(
                 "injury": same.get("injury"),
                 "days": [{"day": d.get("day"), "practice": d.get("practice")} for d in practiced],
             }
+    if this_week and current_week and this_week["week"] < current_week - 1:
+        this_week = None
     missed = []
     for e in episodes[:4]:
         games = int(e.get("games_missed") or 0)
@@ -861,7 +866,8 @@ def page_extras(
     if _text(meta.get("injury_status")) or _text((got["espn"] or {}).get("status")):
         injury = _safe(lambda: injury_name(meta, got["espn"], got["practice"] or []), None)
         estimate = _safe(lambda: injury_estimate(load_injury_episodes(client, injury), pos, injury), None) if injury else None
-    h = health(meta, got["espn"], got["practice"] or [], got["episodes"] or [], season, estimate, got["practice_days"] or [])
+    current_week = (upcoming or {}).get("week") or (max((int(g["week"]) for g in done), default=0) + 1 if done else None)
+    h = health(meta, got["espn"], got["practice"] or [], got["episodes"] or [], season, estimate, got["practice_days"] or [], current_week)
     h["report"] = _safe(lambda: injury_report(h, log, schedule_by_week(games, team) if team else {}, got["espn"], got["last_season"]), None)
     current_injury(h, season)
     is_out = bool((h.get("report") or {}).get("on_ir")) or _text(h.get("status")).lower() in OUT_WORDS
