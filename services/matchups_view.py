@@ -484,7 +484,7 @@ def _line_html(p: dict) -> str:
         f'<span class="{tone.get(x.get("tone"), "")}">{html.escape(str(x.get("text") or ""))}</span>' for x in parts) + "</span>"
 
 
-INJURY_SHORT = {"questionable": "Q", "doubtful": "D", "out": "OUT", "ir": "IR", "pup": "PUP", "sus": "SUS"}
+INJURY_SHORT = {"questionable": "Q", "doubtful": "D", "out": "OUT", "ir": "IR", "pup": "PUP", "sus": "SUS", "away": "AWAY", "retired": "RET"}
 
 
 def _injury_html(p: dict) -> str:

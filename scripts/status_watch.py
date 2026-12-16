@@ -5,6 +5,8 @@ swap (scripts/push_alerts.py producers), then sends them (api.alerts.deliver). T
 everything else.
 
 A worse status (Questionable, Out, IR...) counts the moment it shows; a change toward healthy waits one more read.
+Every 15 minutes it also reads news headlines for players stepping away from football (api.player_news): they show
+as Away and their owners get the status alert.
 Touches /run/legacy-status.beat each check so the alert job knows not to read statuses itself.
 Prints counts only (public repo).
 
@@ -19,11 +21,31 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from api import alerts, apns, player_status  # noqa: E402
+from api import alerts, apns, player_news, player_status  # noqa: E402
 from pipeline.nfl_data.common import fetch_json  # noqa: E402
 from scripts import push_alerts as pa  # noqa: E402
 
 INTERVAL = int(os.environ.get("INTERVAL", "60"))
+NEWS_EVERY = 900  # seconds between headline checks for players stepping away (api.player_news)
+
+
+def get_text(url: str) -> str:
+    import requests
+    resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; LegacyDynasty/1.0)"}, timeout=15)
+    resp.raise_for_status()
+    return resp.text
+
+
+def news_changes(client, cache: dict, now: datetime) -> list:
+    """Every NEWS_EVERY seconds: headlines saying a player is stepping away / retiring (Away), as status changes."""
+    if time.monotonic() - cache.get("news_at", -NEWS_EVERY) < NEWS_EVERY:
+        return []
+    cache["news_at"] = time.monotonic()
+    try:
+        return player_news.refresh(client, get_text, now)
+    except Exception as exc:
+        print(f"player news failed ({type(exc).__name__})", flush=True)
+        return []
 
 
 def beat() -> None:
@@ -37,7 +59,8 @@ def beat() -> None:
 def check(client, cache: dict) -> int:
     now = datetime.now(timezone.utc)
     pa.CLIENT[:] = [client]
-    pa.CHANGES[:] = player_status.refresh(client, lambda url: fetch_json(url, timeout=20), now, cache)
+    news = news_changes(client, cache, now)  # first, so this check's status refresh already shows them Away
+    pa.CHANGES[:] = player_status.refresh(client, lambda url: fetch_json(url, timeout=20), now, cache) + news
     beat()
     if not pa.CHANGES:
         return 0

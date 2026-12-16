@@ -34,7 +34,7 @@ export default function Market() {
   );
 }
 
-const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS' };
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS', away: 'AWAY', retired: 'RET' };
 const injuryLabel = (s: string) => INJURY_SHORT[s.toLowerCase()] ?? s.toUpperCase();
 const shortOwner = (name: string) => {
   const [first, last] = name.split(' ');

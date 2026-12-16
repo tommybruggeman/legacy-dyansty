@@ -749,6 +749,15 @@ def _profile_dict(data: NflData, p: dict[str, Any], include_market: bool = True)
         out["injury_report"] = with_live_status(injury, p.get("injury_status"))
     elif p.get("injury_status"):
         out["injury_report"] = {"status": p.get("injury_status"), "injury": out["injury_note"], "estimated_return": None, "source": LIVE_SOURCE}
+    if str(p.get("injury_status") or "") in ("Away", "Retired"):
+        from api import player_news
+        news = player_news.for_player(data.client, str(p.get("sleeper_id"))) if p.get("injury_status") == "Away" else None
+        out["stepping_away"] = {
+            "status": p.get("injury_status"),
+            "meaning": ("on the NFL's retired list" if p.get("injury_status") == "Retired" else
+                        "reported stepping away from football / away from his team; not an injury and not official until his team files it"),
+            "headlines": (news or {}).get("headlines") or [],
+        }
     if injury or p.get("injury_status"):
         play = data.play_outlook(p)
         if play:

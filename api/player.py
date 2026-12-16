@@ -570,7 +570,7 @@ def health(
 
 
 PLAYED = ("started", "bench", "free_agent")
-OUT_WORDS = {"out", "ir", "injured reserve", "pup", "pup-r", "suspended", "sus", "doubtful-out", "nfi"}
+OUT_WORDS = {"out", "ir", "injured reserve", "pup", "pup-r", "suspended", "sus", "doubtful-out", "nfi", "away", "retired"}
 
 
 def current_injury(h: dict[str, Any], season: int) -> None:
@@ -870,6 +870,11 @@ def page_extras(
         upcoming["projected"] = None
     h["call"] = _safe(lambda: player_cards.play_call(h, pos, got["espn"], got["rates"] or {}, player_cards.game_date((upcoming or {}).get("kickoff"))), None)
     h["summary"] = player_cards.news_summary(got["espn"]) if not h.get("healthy") else None
+    if _text(h.get("status")) in ("Away", "Retired"):  # stepping away / retired: the headlines, not an injury sheet
+        from api import player_news
+        h["away"] = (_safe(lambda: player_news.for_player(client, player_id), None) if h["status"] == "Away" else None) \
+            or {"status": h["status"], "official": h["status"] == "Retired" or None, "since": None, "headlines": []}
+        h["estimate"] = None
     career = got["career"] or []
     ranks = _safe(lambda: player_cards.finishes(client, player_id, pos, {int(r["season"]) for r in career}, season), {})
     scored = [w["points"] for w in league_weeks if w.get("points")]

@@ -60,7 +60,8 @@ INJURY_WORDS = re.compile(
     r"\b(injur\w*|hurt|ankle|knee|hamstring|groin|concussion|shoulder|achilles|calf|foot|feet|toe|hip|back|ribs?|wrist|hand|"
     r"elbow|neck|quad|pec\w*|sprain\w*|strain\w*|tear|torn|fractur\w*|mri|x-rays?|carted|cart|locker room|ruled out|"
     r"questionable|doubtful|left the game|did(?: not|n't) return|returned|limp\w*|day-to-day|week-to-week|surgery|"
-    r"evaluat\w*|tests?|imaging|setback|sore\w*|tendinitis|illness|inactive)\b", re.I)
+    r"evaluat\w*|tests?|imaging|setback|sore\w*|tendinitis|illness|inactive|retir\w*|stepp?(?:ing|s)? away|step away|"
+    r"away from (?:the )?team|left the team|personal reasons)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?\"”])\s+(?=[A-Z“\"])")
 _TAG = re.compile(r"<[^>]+>")
 

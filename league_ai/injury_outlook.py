@@ -136,7 +136,8 @@ def comment_signal(*texts: Any) -> dict[str, Any] | None:
 
 
 STATUS_ALIASES = {"out": "Out", "doubtful": "Doubtful", "questionable": "Questionable", "ir": "IR", "injured reserve": "IR", "pup": "PUP",
-                  "physically unable to perform": "PUP", "nfi": "IR", "sus": "Suspended", "suspended": "Suspended", "day-to-day": "Questionable", "dtd": "Questionable"}
+                  "physically unable to perform": "PUP", "nfi": "IR", "sus": "Suspended", "suspended": "Suspended", "day-to-day": "Questionable", "dtd": "Questionable",
+                  "away": "Away", "retired": "Retired"}
 PRACTICE_ALIASES = {"dnp": "DNP", "did not participate in practice": "DNP", "out": "DNP", "limited": "Limited", "limited participation in practice": "Limited",
                     "lp": "Limited", "full": "Full", "fp": "Full", "full participation in practice": "Full"}
 FALLBACK_RATES = {"Out": 0.01, "Doubtful": 0.05, "Questionable": 0.7, "": 0.95}  # used only before the nightly play-rate table exists
@@ -191,7 +192,10 @@ def play_chance(*, position: str | None, injury: str | None, official_status: st
     factors: list[str] = []
     have_official = bool(official) or bool(official_practice)
 
-    if status in ("IR", "PUP", "Suspended"):
+    if status in ("Away", "Retired"):
+        p = 0.01
+        factors.append("retired" if status == "Retired" else "reported stepping away from football (not official yet): don't count on him")
+    elif status in ("IR", "PUP", "Suspended"):
         p = 0.45 if signal == "positive" else 0.05  # the positive news is added below
         factors.append(f"on {status}: plays only once activated" + ("; the news says he is set to return" if signal == "positive" else ""))
     elif have_official:
@@ -229,14 +233,14 @@ def play_chance(*, position: str | None, injury: str | None, official_status: st
         elif games_missed_so_far < absence["p25"]:
             p = _nudge(p, -0.4)
             factors.append(f"has missed {games_missed_so_far} games, short of the usual {absence['middle_half']} for a {injury}")
-    if official_out:
+    if official_out or status in ("Away", "Retired"):
         p = min(p, 0.02)
     p = round(min(0.99, max(0.01, p)), 2)
     verdict = "very likely" if p >= 0.85 else "likely" if p >= 0.65 else "coin flip" if p >= 0.4 else "unlikely" if p >= 0.15 else "very unlikely"
     return {"chance_to_play": _pct(p), "probability": p, "verdict": verdict, "factors": factors}
 
 
-SEVERITY = {"Questionable": 1, "Doubtful": 2, "Out": 3, "IR": 4, "PUP": 4, "Suspended": 4}
+SEVERITY = {"Questionable": 1, "Doubtful": 2, "Out": 3, "IR": 4, "PUP": 4, "Suspended": 4, "Away": 5, "Retired": 6}
 FRESH_DAYS = 3  # with no official report on file yet, a live Out this close to kickoff is this game's status
 
 
