@@ -238,10 +238,53 @@ def build(*, season: int, own_from: int, current_week: int, league: Mapping[str,
             "weeks_by_round": weeks_by_round}
 
 
-def app_rosters(client: Any, league_id: str, season: int, roster_of_team: Mapping[str, int]) -> list[dict[str, Any]]:
-    """Each team's roster as the app holds it (live contracts), shaped like Sleeper's rosters: players, taxi, reserve."""
+def _all(query: Any, size: int = 1000) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    while True:
+        rows = query.range(len(out), len(out) + size - 1).execute().data or []
+        out.extend(rows)
+        if len(rows) < size:
+            return out
+
+
+def service_team_state(client: Any, league_id: str, season: int) -> dict[str, Any]:
+    """The roster part of the canonical team state, read straight from the tables for background jobs.
+    read_canonical_team_state_authenticated needs a signed-in league member, so the service-role key (GitHub Actions:
+    league-history-sync) can't call it. Same rules as the SQL: live contracts with an active or scheduled season,
+    taxi = locked rookie taxi assignment for the season, IR = this season's ir_adjustment."""
+    live = {"active", "scheduled"}
+    agreements = _all(client.table("contract_agreements").select("id,league_team_id,player_id,sleeper_player_id,status,superseded_by_contract_id")
+                      .eq("league_id", league_id).in_("status", sorted(live)).is_("superseded_by_contract_id", "null"))
+    agreements = [a for a in agreements if a.get("status") in live and not a.get("superseded_by_contract_id")]
+    ids = [str(a["id"]) for a in agreements]
+    on_books: set[str] = set()
+    for i in range(0, len(ids), 200):
+        for r in (client.table("contract_seasons").select("contract_id,season,obligation_status").in_("contract_id", ids[i:i + 200])
+                  .eq("season", season).execute().data or []):
+            if int(r.get("season") or 0) == int(season) and r.get("obligation_status") in live:
+                on_books.add(str(r.get("contract_id")))
+    seasons = {str(r["id"]) for r in (client.table("league_seasons").select("id,season").eq("league_id", league_id).eq("season", season)
+                                      .execute().data or []) if int(r.get("season") or 0) == int(season)}
+    taxi = {(str(r.get("league_team_id")), str(r.get("player_id")))
+            for r in (client.table("rookie_taxi_assignments").select("league_team_id,player_id,league_season_id,locked,unlocked_at")
+                      .eq("league_id", league_id).execute().data or [])
+            if str(r.get("league_season_id")) in seasons and r.get("locked") and not r.get("unlocked_at")}
+    ir = [{"sleeper_player_id": r.get("sleeper_player_id"), "adjustment_type": "ir_adjustment"}
+          for r in (client.table("cap_adjustments").select("sleeper_player_id,adjustment_type,season").eq("league_id", league_id)
+                    .eq("season", season).eq("adjustment_type", "ir_adjustment").execute().data or [])
+          if r.get("adjustment_type") == "ir_adjustment" and int(r.get("season") or 0) == int(season)]
+    roster = [{"contract_agreement_id": str(a["id"]), "league_team_id": str(a.get("league_team_id")), "player_id": a.get("player_id"),
+               "sleeper_player_id": a.get("sleeper_player_id"),
+               "roster_designation": "taxi" if (str(a.get("league_team_id")), str(a.get("sleeper_player_id"))) in taxi else None}
+              for a in agreements if str(a["id"]) in on_books]
+    return {"roster": roster, "cap_adjustments": ir}
+
+
+def app_rosters(client: Any, league_id: str, season: int, roster_of_team: Mapping[str, int], service: bool = False) -> list[dict[str, Any]]:
+    """Each team's roster as the app holds it (live contracts), shaped like Sleeper's rosters: players, taxi, reserve.
+    service=True: a background job with the service-role key, which reads the tables instead of the members-only RPC."""
     from api import teams as teams_mod
-    state = teams_mod.load_team_state(client, league_id, season)
+    state = service_team_state(client, league_id, season) if service else teams_mod.load_team_state(client, league_id, season)
     out = {rid: {"roster_id": rid, "players": [], "taxi": [], "reserve": []} for rid in roster_of_team.values()}
     ir = {str(r.get("sleeper_player_id")) for r in state.get("cap_adjustments", []) if r.get("adjustment_type") == "ir_adjustment"}
     for r in state.get("roster", []):
@@ -332,8 +375,9 @@ def mark_auto_losses(rows: list[dict[str, Any]], roster_ids: set[int]) -> list[d
 SYNC_TTL = 5
 
 
-def sync(client: Any, league_id: str, sleeper_id: str, season: int) -> None:
-    """Rebuild the app's weeks for one league and hand them to api.sleeper (shared by every owner for LIVE_TTL)."""
+def sync(client: Any, league_id: str, sleeper_id: str, season: int, service: bool = False) -> None:
+    """Rebuild the app's weeks for one league and hand them to api.sleeper (shared by every owner for LIVE_TTL).
+    service=True when the client is the service-role key (background jobs), not a signed-in owner."""
     from api import cache, game_week, league, sleeper  # here, not at import time: api.league reads api.sleeper too
     game_week.remember(client)  # the game week is read from our own schedule with this client
 
@@ -381,7 +425,7 @@ def sync(client: Any, league_id: str, sleeper_id: str, season: int) -> None:
                 sleeper.put(f"league/{sleeper_id}/matchups/{week}", with_forfeits(week, rows))
             return [int(r["roster_id"]) for r in league.standings(sleeper_id, {}, None)["rows"]]
 
-        rosters = app_rosters(client, league_id, season, roster_of_team)
+        rosters = app_rosters(client, league_id, season, roster_of_team, service=service)
         # Who holds whom is the app's from here on (trades, waivers, drops): every page that reads the league's rosters
         # gets the app's players, taxi and IR on top of Sleeper's row (owner and season totals).
         sleeper.put(f"league/{sleeper_id}/rosters", merge_rosters(sleeper.raw(f"league/{sleeper_id}/rosters", ttl=600) or [], rosters))

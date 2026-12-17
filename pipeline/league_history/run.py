@@ -144,7 +144,7 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
         get_matchups = (lambda w: _get(f"{SLEEPER}/league/{sid}/matchups/{w}"))
         if app:
             from api import own_league, sleeper as api_sleeper
-            own_league.sync(client, league_id, sid, season)
+            own_league.sync(client, league_id, sid, season, service=True)  # service key: the members-only team-state RPC refuses it
             get_matchups = (lambda w, base=get_matchups: api_sleeper.get(f"league/{sid}/matchups/{w}", ttl=60) if w >= app["own_from_week"] else base(w))
         users = _get(f"{SLEEPER}/league/{sid}/users") or []
         rosters = _get(f"{SLEEPER}/league/{sid}/rosters") or []
