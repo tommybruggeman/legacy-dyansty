@@ -1,0 +1,1 @@
+A refreshed Home screen, matchups ranked by projected final score, and app updates that load the moment you open the app. Plus bug fixes and speed improvements.
