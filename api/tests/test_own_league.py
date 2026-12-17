@@ -78,3 +78,51 @@ def test_finished_week_keeps_a_dropped_starter():
     week16 = next(r for r in res["weeks"][16] if r["roster_id"] == 1)
     assert week15["starters"] == ["q1", "w1"] and week15["points"] == 6.0  # week 15 stands as played
     assert week16["starters"] == ["q1", "0"]  # he's gone this week
+
+
+class _Q:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __getattr__(self, name):  # select / eq / in_ / is_ / range: filtering is checked in Python by the code under test
+        return lambda *a, **k: self
+
+    def execute(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(data=self.rows)
+
+
+class _ServiceClient:
+    def __init__(self, tables):
+        self.tables = tables
+
+    def table(self, name):
+        return _Q(self.tables.get(name, []))
+
+    def rpc(self, *a, **k):
+        raise AssertionError("background jobs must not call the members-only team-state RPC")
+
+
+def test_app_rosters_with_service_key_reads_tables_not_the_rpc():
+    client = _ServiceClient({
+        "contract_agreements": [
+            {"id": "c1", "league_team_id": "t1", "sleeper_player_id": "p1", "status": "active"},
+            {"id": "c2", "league_team_id": "t1", "sleeper_player_id": "p2", "status": "active"},
+            {"id": "c3", "league_team_id": "t2", "sleeper_player_id": "p3", "status": "scheduled"},
+            {"id": "c4", "league_team_id": "t2", "sleeper_player_id": "p4", "status": "released"},
+            {"id": "c5", "league_team_id": "t2", "sleeper_player_id": "p5", "status": "active", "superseded_by_contract_id": "c9"},
+            {"id": "c6", "league_team_id": "t2", "sleeper_player_id": "p6", "status": "active"},
+        ],
+        "contract_seasons": [
+            {"contract_id": c, "season": 2026, "obligation_status": "active"} for c in ("c1", "c2", "c3", "c4", "c5")
+        ] + [{"contract_id": "c6", "season": 2026, "obligation_status": "terminated"}],
+        "league_seasons": [{"id": "s26", "season": 2026}],
+        "rookie_taxi_assignments": [
+            {"league_team_id": "t1", "player_id": "p2", "league_season_id": "s26", "locked": True, "unlocked_at": None},
+            {"league_team_id": "t2", "player_id": "p3", "league_season_id": "s26", "locked": True, "unlocked_at": "2026-12-01"},
+        ],
+        "cap_adjustments": [{"sleeper_player_id": "p3", "adjustment_type": "ir_adjustment", "season": 2026}],
+    })
+    rows = {r["roster_id"]: r for r in own_league.app_rosters(client, "L", 2026, {"t1": 1, "t2": 2}, service=True)}
+    assert rows[1] == {"roster_id": 1, "players": ["p1", "p2"], "taxi": ["p2"], "reserve": []}
+    assert rows[2] == {"roster_id": 2, "players": ["p3"], "taxi": [], "reserve": ["p3"]}
