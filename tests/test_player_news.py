@@ -62,3 +62,16 @@ def test_alert_wording():
                              names={"11584": "Bucky Irving"})
     assert a.title.endswith("Bucky Irving may be stepping away")
     assert "Not official" in a.body
+
+
+def test_only_the_story_subject_is_matched():
+    names = pn.name_index(PLAYERS + [{"sleeper_id": "8", "full_name": "Bo Nix", "position": "QB", "team": "DEN"}])
+    rows = pn.match([
+        h("Bucky Irving's Message About Bo Nix Resurfaces Amid Retirement Buzz", "Heavy"),
+        h("Sean Payton Announces Retirement Plans as Broncos HC Demands Improvement From Bo Nix & Co. Before Playoffs", "EssentiallySports"),
+        h("Buccaneers' Bucky Irving Makes Retirement Plans Clear", "Heavy"),
+        h("Why Bucky Irving Is Seemingly Retiring From NFL", "Heavy"),
+        h("'7 logging off': Bucky Irving suggests he's retiring in social media post", "Yardbarker"),
+    ], names)
+    assert {r["sleeper_id"] for r in rows} == {"11584"}
+    assert len(rows) == 3
