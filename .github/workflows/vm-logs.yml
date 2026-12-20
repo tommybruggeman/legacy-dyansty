@@ -1,5 +1,5 @@
 name: VM watcher logs (diagnostic)
-# Temporary: watcher health after deploy (retry 4). Numbers/status only (public logs).
+# Temporary: watcher health after deploy (retry 5). Numbers/status only (public logs).
 on:
   push:
     branches: [claude/vm-logs]
