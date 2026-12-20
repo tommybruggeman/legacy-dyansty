@@ -242,7 +242,7 @@ function orderKeys(gname, keys){
 }
 
 // ---------- sections ----------
-const SECTIONS = ['Overview','Traffic','Pages','Heatmap','Flows','Funnels','Retention','Signals','Owners','Sessions','Feedback','Reports','Ask AI'];
+const SECTIONS = ['Overview','Downloads','Traffic','Pages','Heatmap','Flows','Funnels','Retention','Signals','Owners',"Who's active",'Sessions','Feedback','Reports','Ask AI'];
 function rail(){ document.getElementById('rail').innerHTML = SECTIONS.map(s=>`<button class="${S.sec===s?'on':''}" data-sec="${s}">${s}${s==='Reports'?`<small>${S.reports.length}</small>`:''}</button>`).join(''); }
 function askBtn(q){ return `<button class="ask" data-askq="${esc(q)}">Ask AI ↗</button>`; }
 function panel(cls,title,sub,body,q){ return `<section class="p ${cls}"><div class="ph"><b>${esc(title)}${sub?`<span class="sub">${esc(sub)}</span>`:''}</b>${q?askBtn(q):''}</div>${body}</section>`; }
@@ -741,7 +741,113 @@ function aiSec(){
      <label class="note"><input type="checkbox" id="deep" ${S.deep?'checked':''}> Dig deeper (a stronger model, a few cents)</label></div>`)}</div>`;
   return [html,()=>{ S.chat.forEach((m,i)=>{ if(m.r) drawReport('ai'+i,m.r); }); document.getElementById('main').querySelector('.msg:last-of-type')?.scrollIntoView({block:'nearest'}); }];
 }
-const RENDER={Overview:overview,Traffic:traffic,Pages:pagesSec,Heatmap:heatmap,Signals:signals,Feedback:feedbackSec,Flows:flows,Funnels:funnels,Retention:retention,Owners:owners,Sessions:sessions,Reports:reports,'Ask AI':aiSec};
+
+// ---------- downloads: how people find the app (Apple's numbers + our own visitor and share-link tracking) ----------
+let DL=null, DLERR='', DLBUSY=false;
+async function loadDownloads(){ if(DLBUSY) return; DLBUSY=true;
+  try{ DL=await api('/commissioner/activity/downloads?days=365'); DLERR=''; }catch(e){ DLERR=e.message; }
+  DLBUSY=false; if(S.sec==='Downloads') render(); }
+const isFirst = r => /first/i.test(r[2]);
+const isRedl = r => /redownload/i.test(r[2]);
+function dayKey(ds){ return S.by==='week'?isoWeek(ds):S.by==='weekday'?DAYS[(new Date(ds+'T12:00:00Z').getUTCDay()+6)%7]:ds; }
+function downloads(){
+  if(!DL){ if(!DLERR) loadDownloads(); return [`<h2>Downloads</h2>${DLERR?`<section class="p"><b>${esc(DLERR)}</b></section>`:'<p class="lede">Loading…</p>'}`,()=>{}]; }
+  const lo=fmtD.format(new Date((NOW-S.range*86400)*1000));
+  const A=DL.apple.filter(r=>r[0]>lo), dl=A.filter(r=>r[1]==='downloads'), disc=A.filter(r=>r[1]==='discovery');
+  const sum=(rs)=>rs.reduce((a,r)=>a+r[8],0);
+  const first=dl.filter(isFirst), redl=dl.filter(isRedl);
+  const pv=disc.filter(r=>/page view/i.test(r[2])&&!r[3]), imp=disc.filter(r=>/impression/i.test(r[2])&&!r[3]);
+  const V=DL.visitors.filter(v=>(v.last||'')>=lo), outsiders=V.filter(v=>!v.member);
+  const clicks=DL.clicks.filter(c=>c[0]>=lo);
+  const sync=DL.sync||{};
+  const kp=[['First-time downloads',sum(first)],['Redownloads',sum(redl)],['Product page views',sum(pv)],['Seen in lists',sum(imp)],['Visitors not in the league',outsiders.length],['Share-link clicks',clicks.length]]
+    .map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${fmt(v)}</div></div>`).join('');
+  const srcs=[...new Set(A.map(r=>r[4]||'Unknown'))].sort();
+  const srcRows=srcs.map(s=>{ const m=r=>(r[4]||'Unknown')===s; const f=sum(first.filter(m)), p=sum(pv.filter(m));
+    return [esc(s),f,sum(redl.filter(m)),p,sum(imp.filter(m)),p?Math.round(100*f/p)+'%':'—']; }).sort((a,b)=>b[1]-a[1]);
+  const where=new Map(); first.forEach(r=>{ const k=(r[6]||'?')+' · '+(r[7]||'?'); where.set(k,(where.get(k)||0)+r[8]); });
+  const whereRows=[...where].sort((a,b)=>b[1]-a[1]).slice(0,20).map(([k,v])=>[esc(k),v]);
+  const refRows=(DL.referrers||[]).map(r=>[esc(r[0]),esc(r[1]||'—'),esc(r[2]||'—'),esc(r[3]),r[4]]);
+  const when=t=>t?new Date(t).toLocaleString([], {timeZone:tz,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'—';
+  const visRows=V.slice().sort((a,b)=>String(b.first).localeCompare(String(a.first))).map((v,i)=>`<tr class="click" data-vis="${i}"><td>${when(v.first)}</td><td><b>${esc(v.who)}</b></td><td>${esc([v.device,v.os].filter(Boolean).join(' · '))}</td><td>${esc([v.locale,v.tz].filter(Boolean).join(' · '))}</td><td class="n">${v.opens}</td><td class="n">${Math.round(v.seconds/6)/10}</td><td class="n">${v.sign_in_tries}${v.sign_in_failed?` <span style="color:var(--bad)">(${v.sign_in_failed} failed)</span>`:''}</td><td class="n">${v.help_taps}</td><td>${esc(v.found_via||'—')}${v.found_words?`: <b>“${esc(v.found_words)}”</b>`:''}</td><td>${when(v.last)}</td></tr>${S.vis===i?`<tr><td colspan="10"><div class="note">${v.steps.map(st=>`${when(st[0])} · ${esc(st[1])}${st[3]?` · ${st[3]}s`:''}${st[4]?` · ${esc(Object.entries(st[4]).map(([k,x])=>k+': '+x).join(', '))}`:''}`).join('<br>')}</div></td></tr>`:''}`).join('');
+  const srcTbl=(DL.sources||[]).map(s=>[esc(s.src),s.clicks,s.people,esc(s.refs.map(([r,n])=>`${r} (${n})`).join(', ')||'—')]);
+  const clickRows=clicks.slice(-100).reverse().map(c=>[when(c[0]),esc(c[1]),esc(c[2]||'—'),esc(c[3]),esc(c[4])]);
+  const link=BASE+DL.share_base+encodeURIComponent((S.linkSrc||'reddit').toLowerCase());
+  const status = DL.missing&&DL.missing.length ? `<b style="color:var(--bad)">Run download-tracking.sql in Supabase to turn this on.</b>`
+    : sync.ran_at ? `Apple's numbers last checked ${when(sync.ran_at)}: ${esc(sync.note||sync.status||'')}` : `Apple's numbers haven't been fetched yet (needs the Admin API key).`;
+  const html=`<h2>Downloads</h2><p class="lede">How people find the app. Last ${S.range} days. ${status}</p>
+   <div class="kpis">${kp}</div>
+   <div class="grid">
+    ${panel('c8','First-time downloads by source',`Apple, by ${S.by==='weekday'?'weekday':S.by}`,'<div class="chart" id="ch-dl"></div>')}
+    ${panel('c4','What Apple will and won\'t tell us','',`<p class="note">Apple counts every download by <b>source</b> (App Store search, browsing the App Store, another app like Messages or Chrome, a website in Safari) with country and device, a day or two late.<br><br>The exact <b>website, app or campaign link</b> only shows for groups of 5 or more people. One person is always hidden.<br><br>Apple never shares <b>search keywords</b> for normal App Store search. The "How did you find us?" question on the sign-in screen is how we learn those.</p>`)}
+    ${panel('c6','How people found the app','Apple · conversion = first-time downloads ÷ product page views',tableHTML(['Source','First-time','Redownloads','Page views','Seen in lists','Conversion'],srcRows,'No Apple numbers yet.'))}
+    ${panel('c6','Where (first-time downloads)','country · device',tableHTML(['Country · device','Downloads'],whereRows,'No Apple numbers yet.'))}
+    ${panel('','Referring websites, apps and campaigns',`Apple's detailed report${DL.referrer_period?' · '+DL.referrer_period.toLowerCase():''} · only groups of 5+ people`,tableHTML(['Source','Website or app','Campaign','Download type','Downloads'],refRows,'Nothing yet. Apple hides any referrer or campaign with fewer than 5 people.'))}
+    ${panel('','People using the app who aren\'t signed in','anonymous install id · tap a row for every step',visRows?`<div class="tbl"><table><thead><tr><th>First seen</th><th>Who</th><th>Device</th><th>Language · time zone</th><th class="n">Opens</th><th class="n">Minutes</th><th class="n">Sign-in tries</th><th class="n">Help taps</th><th>How they found us</th><th>Last seen</th></tr></thead><tbody>${visRows}</tbody></table></div>`:'<p class="note">Nobody yet. This starts with the app update that adds visitor tracking.</p>')}
+    ${panel('c6','Our share link','every click, even one person',`<div class="row"><input id="lsrc" value="${esc(S.linkSrc||'reddit')}" style="width:140px" aria-label="Source tag"><input id="lurl" readonly value="${esc(link)}" style="flex:1;min-width:0"><button class="btn" id="lcopy">Copy</button></div><p class="note">Share this instead of the App Store link. Change the tag per place you post it (reddit, groupme, twitter…).</p>`+tableHTML(['Tag','Clicks','People','Came from'],srcTbl,'No clicks yet.'))}
+    ${panel('c6','Latest clicks','',tableHTML(['When','Tag','Page they came from','Device','Language'],clickRows,'No clicks yet.'))}
+   </div>`;
+  return [html,()=>{
+    const ks=[...new Set(first.map(r=>dayKey(r[0])))].sort(); const keys=S.by==='weekday'?DAYS:ks;
+    const ss=[...new Set(first.map(r=>r[4]||'Unknown'))];
+    chart('ch-dl',{legend:{show:true,bottom:0,textStyle:{color:INK2,fontSize:11}},grid:{left:40,right:14,top:22,bottom:46},xAxis:xCat(keys.map(k=>S.by==='day'?k.slice(5):k)),yAxis:yVal(),
+      series:ss.map((s,i)=>barS(s,keys.map(k=>sum(first.filter(r=>(r[4]||'Unknown')===s&&dayKey(r[0])===k))),i%C.length,'a'))});
+    const inp=document.getElementById('lsrc'); if(inp) inp.addEventListener('input',()=>{ S.linkSrc=inp.value.replace(/[^a-z0-9_.-]/gi,'').toLowerCase(); document.getElementById('lurl').value=BASE+DL.share_base+encodeURIComponent(S.linkSrc||'direct'); });
+    const cp=document.getElementById('lcopy'); if(cp) cp.addEventListener('click',()=>{ const u=document.getElementById('lurl'); u.select(); try{ navigator.clipboard.writeText(u.value); }catch(_){ document.execCommand('copy'); } cp.textContent='Copied'; });
+  }];
+}
+// ---------- Who's active: every owner, every day, and a most-to-least-active ranking (from the switch-over by default) ----------
+const DMETRIC={Minutes:c=>Math.round(c.secs/60),Sessions:c=>c.sess.size,Actions:c=>c.acts};
+function activeSec(){
+  const sw=EV.switched_at||null; const since=(S.since==='switch'&&!sw)?'range':(S.since||(sw?'switch':'range'));
+  const lo=since==='switch'?sw:NOW-S.range*86400;
+  if(lo<NOW-LOADED*86400 && LOADED<365 && !S.activeLoading){ S.activeLoading=true; load(Math.min(365,Math.ceil((NOW-lo)/86400)+1)).then(()=>{ S.activeLoading=false; render(); }).catch(()=>{ S.activeLoading=false; }); }
+  const days=[]; for(let t=lo;t<NOW+86400;t+=43200){ const ds=fmtD.format(new Date(Math.min(t,NOW)*1000)); if(!days.includes(ds)) days.push(ds); }
+  const es=ev.filter(e=>e.t>=lo && e.t<=NOW && (S.src==='all'||String(e.web)===S.src));
+  const n=EV.owners.length, metric=S.dm||'Minutes', val=DMETRIC[metric];
+  const cell=()=>({secs:0,sess:new Set(),acts:0,any:false});
+  const grid=EV.owners.map(()=>new Map(days.map(d=>[d,cell()])));
+  const last=new Map();
+  for(const e of es){ const c=grid[e.o]&&grid[e.o].get(e.date); if(!c) continue; c.any=true; c.sess.add(e.sess);
+    if(e.k===K.screen) c.secs+=e.s; if(e.k===K.action) c.acts++; last.set(e.o,Math.max(last.get(e.o)||0,e.t)); }
+  const gm=new Map(); (EV.gm||[]).forEach(g=>{ if(g[1]>=lo) gm.set(g[0],(gm.get(g[0])||0)+1); });
+  let rows=EV.owners.map((name,o)=>{ const cs=[...grid[o].values()]; const act=cs.filter(c=>c.any).length;
+    const secs=cs.reduce((a,c)=>a+c.secs,0), sess=cs.reduce((a,c)=>a+c.sess.size,0), acts=cs.reduce((a,c)=>a+c.acts,0);
+    return {o,name,act,min:Math.round(secs/60),sess,acts,gm:gm.get(o)||0,last:last.get(o)||null}; });
+  rows=rows.filter(r=>r.name!=='Former member'||r.act);
+  const mx=k=>Math.max(1,...rows.map(r=>r[k]));
+  rows.forEach(r=>{ r.score=Math.round(50*r.act/days.length+30*r.min/mx('min')+20*r.acts/mx('acts')); });
+  rows.sort((a,b)=>b.score-a.score||b.min-a.min||a.name.localeCompare(b.name));
+  const top=rows[0], bottom=rows[rows.length-1];
+  const perDay=days.map(d=>rows.map(r=>({r,c:grid[r.o].get(d)})));
+  const avgOwners=Math.round(10*perDay.reduce((a,x)=>a+x.filter(y=>y.c.any).length,0)/Math.max(1,days.length))/10;
+  const label=ds=>{ const d=new Date(ds+'T12:00:00Z'); return `${DAYS[(d.getUTCDay()+6)%7]} ${d.getUTCMonth()+1}/${d.getUTCDate()}`; };
+  const swDate=sw?label(fmtD.format(new Date(sw*1000))):null;
+  const head=since==='switch'?`Since the switch-over (${swDate}) · ${days.length} day${days.length===1?'':'s'}`:`Last ${S.range} days`;
+  const seg=`<div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap"><div class="seg"><button data-since="switch" class="${since==='switch'?'on':''}" ${sw?'':'disabled style="opacity:.45"'}>Since switch-over</button><button data-since="range" class="${since==='range'?'on':''}">Last ${S.range} days</button></div>
+    <div class="seg">${Object.keys(DMETRIC).map(m=>`<button data-dm="${m}" class="${metric===m?'on':''}">${m}</button>`).join('')}</div></div>
+    ${sw?'':'<p class="note" style="margin-top:-6px">The league hasn\'t switched over to the app yet, so this shows the date range above. Once it goes live, this page counts from that day.</p>'}`;
+  const today=fmtD.format(new Date(NOW*1000)); const ago=t=>{ if(!t) return 'never'; const d=Math.round((new Date(today+'T12:00:00Z')-new Date(fmtD.format(new Date(t*1000))+'T12:00:00Z'))/864e5); return d<=0?'today':d===1?'yesterday':d+'d ago'; };
+  const rankRows=rows.map((r,i)=>`<tr class="click" data-owner="${r.o}"><td class="n">${i+1}</td><td><b>${esc(r.name)}</b>${r===top&&r.score?' <span class="badge" style="margin-left:6px">MOST ACTIVE</span>':''}${r===bottom&&rows.length>1?' <span class="badge" style="margin-left:6px;background:var(--bad)">LEAST ACTIVE</span>':''}</td>
+    <td class="n">${r.score}<span class="inbar" style="width:${Math.round(60*r.score/100)}px"></span></td><td class="n">${r.act} of ${days.length}</td><td class="n">${r.sess}</td><td class="n">${r.min}</td><td class="n">${r.act?Math.round(r.min/r.act):0}</td><td class="n">${r.acts}</td><td class="n">${r.gm}</td><td class="n" style="color:${r.last&&!/\d+d ago/.test(ago(r.last))?'inherit':'var(--bad)'}">${ago(r.last)}</td></tr>`).join('');
+  const peak=Math.max(1,...rows.flatMap(r=>[...grid[r.o].values()].map(val)));
+  const shade=v=>v<=0?'':`background:${SEQ[Math.min(SEQ.length-1,1+Math.floor((SEQ.length-1)*v/peak))]};color:${v/peak>.55?'#0A1A13':INK}`;
+  const cols=days.slice().reverse(); // newest day first, so today is always in view on a phone
+  const gridRows=rows.map(r=>`<tr><td style="position:sticky;left:0;background:var(--panel)"><b>${esc(r.name)}</b></td><td class="n">${val({secs:r.min*60,sess:{size:r.sess},acts:r.acts})}</td>${cols.map(d=>{ const c=grid[r.o].get(d); const v=val(c);
+    return `<td class="n" title="${esc(r.name)} · ${label(d)}: ${Math.round(c.secs/60)} min, ${c.sess.size} sessions, ${c.acts} actions" style="text-align:center;${shade(v)}">${c.any?v:'<span style="color:var(--muted)">·</span>'}</td>`; }).join('')}</tr>`).join('')
+    +`<tr><td style="position:sticky;left:0;background:var(--panel);color:var(--muted)">Owners who opened it</td><td></td>${cols.map(d=>`<td class="n" style="text-align:center;color:var(--muted)">${rows.filter(r=>grid[r.o].get(d).any).length}</td>`).join('')}</tr>`;
+  const dayRows=perDay.map((x,i)=>[days[i],x]).reverse().map(([d,x])=>{ const on=x.filter(y=>y.c.any).sort((a,b)=>val(b.c)-val(a.c)||b.c.secs-a.c.secs); const off=x.filter(y=>!y.c.any).map(y=>y.r.name);
+    return [label(d),`${on.length} of ${rows.length}`,on.length?`<b>${esc(on[0].r.name)}</b> (${val(on[0].c)})`:'—',on.length>1?`${esc(on[on.length-1].r.name)} (${val(on[on.length-1].c)})`:'—',`<span style="display:block;text-align:left;white-space:normal;min-width:220px;font-family:Inter,sans-serif;${off.length?'color:var(--bad)':''}">${off.length?esc(off.join(', ')):'Everyone'}</span>`]; });
+  const html=`<h2>Who's active</h2><p class="lede">Every owner, every day. ${esc(head)}.${S.src==='all'?'':' '+(S.src==='1'?'Website only.':'App only.')}</p>${seg}
+   <div class="kpis">${[['Most active',top?esc(top.name):'—'],['Least active',bottom&&rows.length>1?esc(bottom.name):'—'],['Owners per day',avgOwners+' of '+rows.length],['Days counted',days.length]].map(([l,v])=>`<div class="kpi"><div class="l">${l}</div><div class="v" style="font-size:18px">${v}</div></div>`).join('')}</div>
+   <div class="grid">
+   ${panel('','Most to least active','score out of 100: half is days opened, 30 is minutes and 20 is moves made (lineups, bids, trades), next to the busiest owner',`<div class="tbl"><table><thead><tr><th class="n">#</th><th>Owner</th><th class="n">Score</th><th class="n">Days opened</th><th class="n">Sessions</th><th class="n">Minutes</th><th class="n">Min / day used</th><th class="n">Moves</th><th class="n">GM asks</th><th class="n">Last seen</th></tr></thead><tbody>${rankRows}</tbody></table></div>`,'Who are my most and least active owners since we switched to the app?')}
+   ${panel('',`${metric} by owner, by day`,'newest day first · a dot means they didn\'t open the app that day',`<div class="tbl"><table><thead><tr><th style="position:sticky;left:0;background:var(--panel)">Owner</th><th class="n">Total</th>${cols.map(d=>`<th class="n" style="text-align:center">${label(d)}</th>`).join('')}</tr></thead><tbody>${gridRows}</tbody></table></div>`)}
+   ${panel('','Each day',`who used it most and least (by ${metric.toLowerCase()}), and who didn't open it`,tableHTML(['Day','Opened it','Most active','Least active','Didn\'t open'],dayRows,'No days yet.'))}
+   </div>`;
+  return [html,()=>{}];
+}
+const RENDER={Overview:overview,Downloads:downloads,Traffic:traffic,Pages:pagesSec,Heatmap:heatmap,Signals:signals,Feedback:feedbackSec,Flows:flows,Funnels:funnels,Retention:retention,Owners:owners,"Who's active":activeSec,Sessions:sessions,Reports:reports,'Ask AI':aiSec};
 function render(){ charts.splice(0).forEach(c=>c.dispose()); rail(); const [html,after]=RENDER[S.sec](); document.getElementById('main').innerHTML=html; after(); }
 function ownerSelect(){ const sel=document.getElementById('f-owner'); sel.innerHTML='<option value="">All owners</option>'+EV.owners.map((n,i)=>`<option value="${i}">${esc(n)}</option>`).join(''); sel.value=S.owner; }
 document.getElementById('f-owner').addEventListener('change',e=>{S.owner=e.target.value; render();});
@@ -754,9 +860,12 @@ function tick(){ const d=DET[S.playKey]; if(!S.playing||!d||d.loading) return; c
 document.addEventListener('input',e=>{ if(e.target.classList.contains('scrub')){ S.frame=+e.target.value; S.playing=false; clearTimeout(timer); paintPlayer(); } });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&S.modal) closeReplay(); });
 document.addEventListener('click',e=>{
-  const t=e.target.closest('[data-bdnext],[data-heat],[data-layer],[data-where],[data-sec],[data-askq],[data-sort],[data-owner],[data-sess],[data-fr],[data-play],[data-funnel],[data-load],[data-saveai],[data-replay],[data-close],[data-delrep],#rsave,#aisend,#fab,#modal'); if(!t) return;
+  const t=e.target.closest('[data-since],[data-dm],[data-vis],[data-bdnext],[data-heat],[data-layer],[data-where],[data-sec],[data-askq],[data-sort],[data-owner],[data-sess],[data-fr],[data-play],[data-funnel],[data-load],[data-saveai],[data-replay],[data-close],[data-delrep],#rsave,#aisend,#fab,#modal'); if(!t) return;
   const d=t.dataset;
   if(t.id==='modal'){ if(e.target===t) closeReplay(); return; }
+  if(d.since){ S.since=d.since; render(); return; }
+  if(d.dm){ S.dm=d.dm; render(); return; }
+  if(d.vis!=null){ S.vis=S.vis===+d.vis?null:+d.vis; render(); return; }
   if(d.close){ closeReplay(); return; }
   if(d.replay){ openReplay(d.replay); return; }
   if(d.fr||d.play){ const det=DET[S.playKey]; if(!det||det.loading) return; const n=framesOf(det).length;

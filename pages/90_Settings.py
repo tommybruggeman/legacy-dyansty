@@ -867,6 +867,38 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# Leagues: switch between the leagues you're in, or (commissioners) set up another one, from Sleeper or ESPN.
+def _render_league_picker() -> None:
+    try:
+        from auth import current_user
+        uid = (current_user() or {}).get("id")
+        rows = (sb_client.table("league_memberships").select("league_id,role,created_at").eq("user_id", uid)
+                .order("created_at").execute().data or [])
+        ids = [r["league_id"] for r in rows]
+        meta = {str(l["id"]): l for l in (sb_client.table("leagues").select("id,name,is_test").in_("id", ids).execute().data or [])} if ids else {}
+    except Exception:
+        return
+    real = [r for r in rows if not (meta.get(str(r["league_id"])) or {}).get("is_test")]
+    c1, c2 = st.columns([3, 2])
+    if len(real) > 1:
+        names = {str(r["league_id"]): str((meta.get(str(r["league_id"])) or {}).get("name") or "League") for r in real}
+        ids_ = list(names)
+        pick = c1.selectbox("League", ids_, index=ids_.index(str(active_league_id)) if str(active_league_id) in ids_ else 0,
+                            format_func=lambda i: names[i], key="league_picker")
+        if pick != str(active_league_id):
+            st.session_state["active_league_id"] = pick
+            st.session_state["role"] = next((r.get("role") for r in real if str(r["league_id"]) == pick), "member")
+            st.rerun()
+    if is_commissioner and c2.button("Set up another league", use_container_width=True, key="setup_another_league"):
+        st.session_state["setup_new_league"] = True
+        st.session_state["setup_previous_league"] = active_league_id
+        st.session_state["app_mode"] = "setup"
+        st.session_state.pop("setup_step", None)
+        st.switch_page("home.py")
+
+
+_render_league_picker()
+
 nav_options = ["My Team", "Owners"]
 
 if is_commissioner:

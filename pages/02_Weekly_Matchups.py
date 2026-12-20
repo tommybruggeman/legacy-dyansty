@@ -15,6 +15,8 @@ from typing import Dict
 import requests
 import streamlit as st
 
+import league_source
+
 from auth import require_login, current_user, _sb
 from components.sidebar_nav import render_nav
 from season_engine import SeasonResolver
@@ -24,7 +26,7 @@ from services.app_context import (
     last_scored_week,
     resolve_my_team,
 )
-from services.matchups_view import apply_projected_ranks, box_score_html, build_games, matchup_cards_html, playoff_html
+from services.matchups_view import apply_projected_ranks, box_score_html, build_games, matchup_cards_html, playoff_box_games, playoff_html
 
 
 ICON = Path(__file__).resolve().parents[1] / "assets" / "page_icon.png"
@@ -99,10 +101,11 @@ SLEEPER_LEAGUE_ID = str(
     ACTIVE_SEASON.sleeper_league_id or ""
 ).strip()
 
-SLEEPER_LEAGUE_ID = "".join(
-    ch for ch in SLEEPER_LEAGUE_ID
-    if ch.isdigit()
-)
+if not league_source.is_outside(SLEEPER_LEAGUE_ID):  # an ESPN league's source id is all letters; keep it as is
+    SLEEPER_LEAGUE_ID = "".join(
+        ch for ch in SLEEPER_LEAGUE_ID
+        if ch.isdigit()
+    )
 
 if not SLEEPER_LEAGUE_ID:
     st.error("This league does not have a Sleeper league connected yet.")
@@ -1698,8 +1701,10 @@ def _matchups_body() -> None:
 
             # Box scores once the playoffs are really being played
             # (Sleeper pairs the playoff teams itself by then).
-            if not playoff_view["projected"] and selected_week <= current_nfl_week() and games:
-                _render_box_score(games, selected_week)
+            # Bye pairs and other non head-to-head pairings open too (Tommy, 2026-12-20).
+            box_games = playoff_box_games(playoff_view, games or [])
+            if not playoff_view["projected"] and selected_week <= current_nfl_week() and box_games:
+                _render_box_score(box_games, selected_week)
 
         elif not games:
 

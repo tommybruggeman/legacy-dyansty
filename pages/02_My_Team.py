@@ -30,6 +30,8 @@ import requests
 import pandas as pd
 import streamlit as st
 
+import league_source
+
 from components.sidebar_nav import render_nav
 from auth import auth_client, require_login, current_user
 from services.lineup_editor import render_lineup_editor
@@ -1413,6 +1415,8 @@ salary_cap = float(league_rules.get("salary_cap", 225))
 from season_engine import SeasonResolver
 
 active_league_season = SeasonResolver(auth_client()).get_active_season(league_id)
+if league_source.is_outside(active_league_season.sleeper_league_id):  # a league set up from ESPN: read it, not the env league
+    SLEEPER_LEAGUE_ID = active_league_season.sleeper_league_id
 active_season = active_league_season.season
 active_league_season_id = str(active_league_season.id)
 

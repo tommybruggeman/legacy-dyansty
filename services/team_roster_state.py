@@ -32,9 +32,49 @@ def load_team_state(client:Any,league_id:str,season:int,league_team_id:str|None=
     retained_by_contract={}
     for row in retained:retained_by_contract[str(row.get("contract_agreement_id"))]=retained_by_contract.get(str(row.get("contract_agreement_id")),Decimal("0"))+_money(row.get("amount"))
     result["roster"]=[{**row,"cap_hit":max(Decimal("0"),_money(row.get("cap_hit"))-retained_by_contract.get(str(row.get("contract_agreement_id")),Decimal("0")))}for row in result["roster"]]
+    result["roster"]=_nfl_positions(client,result["roster"])
     displayed_retained=[row for row in retained if not _text(league_team_id)or _text(row.get("retaining_league_team_id"))==_text(league_team_id)]
     result["dead_cap"]=[*result["dead_cap"],*[{**row,"league_team_id":row.get("retaining_league_team_id"),"player_name":_text(row.get("player_name"))or _text(row.get("player_id"))or"Player","adjustment_type":"trade_retained_salary"}for row in displayed_retained]]
     return result
+
+class JobsClient:
+    """A service-key Supabase client that reads team state the way background jobs must.
+
+    read_canonical_team_state_authenticated needs a signed-in owner, so a job holding the service key (the
+    lock screen watcher, push alerts) gets CanonicalTeamStateError from it. This wrapper sends that one call
+    to read_canonical_team_state_for_jobs (whole league) and passes every other call straight through."""
+
+    def __init__(self, client: Any):
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def rpc(self, name: str, params: Mapping[str, Any] | None = None, *args: Any, **kwargs: Any) -> Any:
+        if name == "read_canonical_team_state_authenticated":
+            req = (params or {}).get("p_request") or {}
+            return self._client.rpc("read_canonical_team_state_for_jobs",
+                                    {"p_league_id": str(req.get("league_id")), "p_season": int(req.get("season") or 0)})
+        return self._client.rpc(name, params, *args, **kwargs)
+
+
+def jobs_client(client: Any) -> Any:
+    """Wrap a service-key client once (wrapping twice is harmless)."""
+    return client if isinstance(client, JobsClient) else JobsClient(client)
+
+def _nfl_positions(client:Any,roster:list[dict[str,Any]])->list[dict[str,Any]]:
+    """Each player's position from nfl_players (kept current from the NFL feeds), the same one lineup slots check.
+    The team-state read takes it from player_universe, an older snapshot that had players at the wrong position
+    (Dylan Sampson and Tyler Allgeier showed as WR, 2026-12-13). Falls back to the snapshot when a player is missing."""
+    ids=sorted({_text(r.get("sleeper_player_id"))for r in roster if _text(r.get("sleeper_player_id"))})
+    found:dict[str,str]={}
+    try:
+        for i in range(0,len(ids),200):
+            for r in client.table("nfl_players").select("sleeper_id,position").in_("sleeper_id",ids[i:i+200]).execute().data or[]:
+                if _text(r.get("position")):found[_text(r.get("sleeper_id"))]=_text(r.get("position"))
+    except Exception:
+        return roster
+    return[{**row,"pos":found.get(_text(row.get("sleeper_player_id")))or row.get("pos")}for row in roster]
 
 def _normalized_roster(rows):
     return[{**r,"owner":r.get("owner_name"),"owner_team_name":r.get("team_name"),"player":r.get("player_name"),"player_position":r.get("pos"),"sleeper_id":r.get("sleeper_player_id"),"salary":r.get("cap_hit",r.get("salary")),"years":r.get("contract_years_left"),"roster_designation":roster_designation(r)}for r in rows]

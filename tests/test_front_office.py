@@ -118,7 +118,8 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(table[0]["Wins"], 1)
         facts = brief_facts(FakeClient(), state=state, team_id=TOMMY, owner="Tommy Bruggeman", opponent={"owner_name": "Chase Seyforth", "week": 4},
                             h2h={"games": 2, "wins": 1, "losses": 1, "last": "2025 wk 2: L 90-110"}, standings=fixture_standings(), weakest_slot="RB", salary_cap=225)
-        self.assertIn("INJURY Bijan Robinson: Out", facts)
+        # our live status feed (nfl_players, every minute) beats ESPN's few-times-a-day injury table
+        self.assertIn("INJURY Bijan Robinson: Questionable", facts)
         self.assertIn("ME Tommy Bruggeman: 2-1", facts)
         self.assertIn("HEAD TO HEAD vs Chase Seyforth: 1-1", facts)
         self.assertIn("CAP space $91.5", facts)
@@ -155,9 +156,10 @@ class DataBriefTests(unittest.TestCase):
         b = data_brief(FakeClient(), state=state, team_id=TOMMY, owner="Tommy Bruggeman", opponent={"owner_name": "Chase Seyforth", "week": 4},
                        h2h={"games": 2, "wins": 1, "losses": 1, "last": "2025 wk 2: L 90-110"}, standings=fixture_standings())
         names = [i["player"] for i in b["injuries"]["items"]]
-        self.assertEqual(names[0], "Bijan Robinson")  # Out sorts first
-        self.assertIn("Hurt Guy", names)               # on IR in the league state
-        self.assertIn("est. Oct 11", b["injuries"]["items"][0]["status"])
+        self.assertEqual(names[0], "Hurt Guy")         # on IR in the league state: sorts first
+        bijan = next(i for i in b["injuries"]["items"] if i["player"] == "Bijan Robinson")
+        self.assertTrue(bijan["status"].startswith("Questionable"))   # live feed beats ESPN's older Out
+        self.assertIn("est. Oct 11", bijan["status"])
         self.assertEqual(b["matchup"]["headline"], "vs Chase Seyforth")
         self.assertTrue(any("Head to head: you're 1-1" in l for l in b["matchup"]["lines"]))
         merged = merge_brief(b, {"injuries": {"call": "Start X."}, "matchup": {"stakes": "Big game."}})

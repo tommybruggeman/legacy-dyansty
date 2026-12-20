@@ -238,3 +238,26 @@ def test_stats_watcher_wakes_the_lock_screen_loop_after_a_save(monkeypatch, tmp_
     lw.main()
     assert len(seen) >= 2 and seen[1] is True  # the save in pass 1 woke the loop before pass 2
     assert (tmp_path / "live").read_text() == "3"
+
+def test_watcher_reads_team_state_through_the_jobs_rpc():
+    """The service key can't use the owners' team-state read: the watcher routes it to the jobs RPC."""
+    from services.team_roster_state import JobsClient
+
+    calls = []
+
+    class Raw:
+        def rpc(self, name, params=None, *a, **k):
+            calls.append((name, params))
+            return "q"
+
+        def table(self, name):
+            return ("table", name)
+
+    w = watcher.Watcher(Raw(), push=None)
+    assert isinstance(w.client, JobsClient)
+    w.client.rpc("read_canonical_team_state_authenticated", {"p_request": {"league_id": "L", "season": 2026}})
+    w.client.rpc("something_else", {"x": 1})
+    assert calls == [("read_canonical_team_state_for_jobs", {"p_league_id": "L", "p_season": 2026}),
+                     ("something_else", {"x": 1})]
+    assert w.client.table("nfl_players") == ("table", "nfl_players")
+    assert watcher.Watcher(w.client, push=None).client is w.client

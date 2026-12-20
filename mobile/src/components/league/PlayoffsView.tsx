@@ -54,7 +54,7 @@ function Tree({ view }: { view: PlayoffWeek }) {
             <View style={styles.treeCol}>
               <Text style={styles.treeHead}>{r === last ? 'FINAL' : games[0]?.label.toUpperCase() + 'S'} · {weeksText(games[0]?.weeks ?? [])}</Text>
               {games.map((g) => (
-                <Pressable key={g.m} disabled={g.matchup_id == null || g.state === 'pre'}
+                <Pressable key={g.m} disabled={g.matchup_id == null}
                   onPress={() => router.push(`/game/${view.week}/${g.matchup_id}`)}
                   style={[styles.treeGame, g.mine && styles.treeLit, g.place === 1 && styles.treeCup]}>
                   {g.teams.map((t, k) => <TreeSlot key={k} slot={t} game={g} />)}
@@ -170,7 +170,7 @@ function Losers({ view }: { view: PlayoffWeek }) {
         </View>
       ))}
       {rest.map((g) => <ConsRow key={g.m} game={g} week={view.week} />)}
-      {view.byes.length === 2 ? <ByeRow teams={view.byes} week={view.week} final={view.losers.length > 0 && view.losers.every((g) => g.state === 'final')} /> : null}
+      {view.byes.length === 2 ? <ByeRow teams={view.byes} week={view.week} matchupId={view.bye_matchup_id ?? null} final={view.losers.length > 0 && view.losers.every((g) => g.state === 'final')} /> : null}
     </View>
   );
 }
@@ -187,7 +187,7 @@ function ScoreBox({ score, proj, state, lead, right }: { score: number; proj?: n
 
 function ConsRow({ game, week }: { game: PlayoffGame; week: number }) {
   const [a, b] = game.teams;
-  const open = game.matchup_id != null && game.state !== 'pre' ? () => router.push(`/game/${week}/${game.matchup_id}`) : undefined;
+  const open = game.matchup_id != null ? () => router.push(`/game/${week}/${game.matchup_id}`) : undefined;
   const side = (slot: PlayoffSlot, i: number) => {
     const right = i === 1;
     if (!isTeam(slot)) return <View style={[styles.sbSide, right && styles.sbRight]} />;
@@ -213,11 +213,13 @@ function ConsRow({ game, week }: { game: PlayoffGame; week: number }) {
   );
 }
 
-function ByeRow({ teams, week, final }: { teams: PlayoffTeam[]; week: number; final: boolean }) {
+// Not a head-to-head game, but it still opens side by side like one (Tommy, 2026-12-20).
+function ByeRow({ teams, week, matchupId, final }: { teams: PlayoffTeam[]; week: number; matchupId: number | null; final: boolean }) {
   const mine = teams.some((t) => t.is_me);
   const state: PlayoffGame['state'] = final ? 'final' : teams.some((t) => t.score > 0) ? 'live' : 'pre';
+  const open = matchupId != null ? () => router.push(`/game/${week}/${matchupId}`) : undefined;
   return (
-    <View style={[styles.sb, styles.byeRow, mine && styles.mineRow]}>
+    <Pressable onPress={open} disabled={!open} style={[styles.sb, styles.byeRow, mine && styles.mineRow]}>
       {teams.map((t, i) => {
         const right = i === 1;
         const name = <Text key="n" style={[styles.nm, t.is_me && styles.nmMe]} numberOfLines={1}>{first(t.name)}</Text>;
@@ -230,7 +232,7 @@ function ByeRow({ teams, week, final }: { teams: PlayoffTeam[]; week: number; fi
           </View>
         )] : side;
       })}
-    </View>
+    </Pressable>
   );
 }
 

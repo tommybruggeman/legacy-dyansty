@@ -185,8 +185,9 @@ def ensure_active_league_from_user(user_id: str | None) -> Optional[str]:
 
     rows = (
         sb.table("league_memberships")
-        .select("league_id, role")
+        .select("league_id, role, created_at")
         .eq("user_id", user_id)
+        .order("created_at")  # someone in two real leagues opens their first one until they switch in Settings
         .execute()
         .data
         or []

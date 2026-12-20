@@ -94,7 +94,12 @@ def week_done(result: dict[str, Any]) -> bool:
 
 class Watcher:
     def __init__(self, client: Any, push: Any):
-        self.client = client
+        from services.team_roster_state import jobs_client
+
+        # The service key can't use the owners' team-state read; without this every rescore failed with
+        # CanonicalTeamStateError once the league moved into the app (week 15), so the lock screen only
+        # caught up when someone opened the app.
+        self.client = jobs_client(client)
         self.push = push
         self.before: dict[tuple, dict[str, float]] = {}  # matchup -> starter points at the last check
         self.shown: dict[str, dict[str, Any]] = {}  # activity id -> props last sent

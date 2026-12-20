@@ -202,7 +202,7 @@ def season_mode(sleeper_league_id: str | None, week: int, playoff_week: int | No
             status = fetch_sleeper_scoring(sleeper_league_id).get("status")
         except Exception:
             status = None
-    offseason = status is not None and status != "in_season"
+    offseason = status is not None and status not in ("in_season", "post_season")  # Sleeper says post_season in its playoffs
     end = (playoff_week or 15) - 1
     return offseason, (0.0 if offseason else max(0.0, min(1.0, (end - week + 1) / max(end, 1))))
 

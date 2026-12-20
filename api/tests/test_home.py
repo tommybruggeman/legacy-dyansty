@@ -292,3 +292,27 @@ def test_top5_line_carries_my_chance():
     assert home.top5_line(live, my_roster_id=1)["chance"] == 100
     assert home.top5_line(live, my_roster_id=10)["chance"] == 0
     assert "chance" not in home.top5_line(live)
+
+
+def test_phase_uses_our_schedule_not_sleeper_status():
+    # 2026: week 1 Thu Sep 10 - Mon Sep 14 ... week 17 ends Mon Dec 28 (two-week final 16-17)
+    rows = [{"week": 1, "gameday": "2026-09-10"}, {"week": 1, "gameday": "2026-09-14"},
+            {"week": 15, "gameday": "2026-12-17"}, {"week": 15, "gameday": "2026-12-21"},
+            {"week": 17, "gameday": "2026-12-28"}, {"week": 18, "gameday": "2027-01-03"}]
+    spans = home.gameday_spans(rows)
+    assert spans[1] == ("2026-09-10", "2026-09-14")
+    wed = date(2026, 12, 16)
+    assert home.season_live(spans, wed, 17) is True
+    # Sleeper says post_season (its playoffs) or anything else: our schedule wins
+    assert home.phase(wed, "post_season", 15, 15, in_season=home.season_live(spans, wed, 17)) == "playoffs"
+    assert home.phase(wed, "complete", 15, 15, in_season=True) == "playoffs"
+    # the day after the final week's last game is the offseason (rookie decisions until June 30)
+    after = date(2026, 12, 29)
+    assert home.season_live(spans, after, 17) is False
+    assert home.phase(after, "in_season", 18, 15, in_season=False) == "decisions"
+    # the week before week 1 counts as the season; August doesn't
+    assert home.season_live(spans, date(2026, 9, 4), 17) is True
+    assert home.season_live(spans, date(2026, 8, 20), 17) is False
+    assert home.season_live({}, wed, 17) is None
+    # Sleeper fallback (no schedule): post_season is still the season
+    assert home.phase(wed, "post_season", 15, 15) == "playoffs"

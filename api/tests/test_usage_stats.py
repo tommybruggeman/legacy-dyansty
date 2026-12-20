@@ -151,6 +151,9 @@ def test_console_feed_is_compact_and_consistent():
     assert len(lineup) == 1 and kinds[lineup[0][2]] == "action"
     first = f["sessions"][f["events"][0][6]]
     assert [f["labels"][i] for i in first[3]][:2] == ["Web: My Team", "Web: Teams"] or first[5].startswith("b|")
+    assert f["switched_at"] is None
+    live = usage_console.feed(ROWS, owners=OWNERS, ai_rows=[], days=7, tz=None, switched_at="2026-12-15T07:00:00+00:00")
+    assert live["switched_at"] == 1797318000
 
 
 def test_report_runner_groups_splits_and_lists_sessions():

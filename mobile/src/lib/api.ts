@@ -67,7 +67,8 @@ export async function apiSend<T>(method: 'POST' | 'DELETE', path: string, body?:
   return result as T;
 }
 
-const MOVE_PATHS = /^\/(trade-offers|waivers|my-team|commissioner|home\/decisions|front-office\/moves|me\/league)\b/;
+// A new team name or picture shows on every page, so saving a profile counts too.
+const MOVE_PATHS = /^\/(trade-offers|waivers|my-team|commissioner|home\/decisions|front-office\/moves|me\/league|me\/profile)\b/;
 
 // Posts as the signed-in owner and reads a newline-delimited JSON stream,
 // calling onEvent for each line as it arrives.
@@ -431,7 +432,7 @@ export type PlayoffGame = {
 export type PlayoffWeek = {
   week: number; round: number; rounds: number; leg: number; legs: number; round_name: string; projected: boolean;
   start: number; last_week: number; tree: PlayoffGame[]; games: PlayoffGame[]; losers: PlayoffGame[];
-  byes: PlayoffTeam[]; champion: PlayoffTeam | null;
+  byes: PlayoffTeam[]; bye_matchup_id?: number | null; champion: PlayoffTeam | null;
 };
 
 export type CapYear = { season: number; used: number; space: number; dead_cap: number };
@@ -671,6 +672,20 @@ export type PlayerPage = {
     // This week's call: chance he plays and the Official / Reported / Our call row (not for healthy or IR players).
     call?: { pct: number; verdict: string; why: string | null; official: string | null; reported: string | null; reported_date: string | null; ours: string } | null;
     summary?: { text: string; date: string | null; source: string } | null; // "Where he's at"
+    // Return timeline read from the latest coach / reporter news ("Aiming for Week 16"); newer than ESPN's date.
+    news_return?: {
+      kind: 'season' | 'back' | 'not_before' | 'range';
+      label: string;
+      week?: number;
+      weeks?: [number, number];
+      not_weeks?: number[];
+      sure?: 'expected' | 'aiming' | 'possible';
+      game?: { week: number; date: string | null; opp: string; home: boolean };
+      as_of?: string;
+      source: string;
+    } | null;
+    // Away (reported stepping away / left the team) or Retired: the headlines behind it, shown instead of the injury sheet.
+    away?: { status: string; official: boolean | null; since: string | null; headlines: { title: string; source: string; url: string | null; at: string }[] } | null;
   };
   role?: { chips: { slot: string; name: string; share: number; me: boolean }[]; rows: { label: string; value: string }[] } | null;
   rest_of_season?: {
@@ -961,7 +976,7 @@ export type HomeData = {
   playoff_game?: HomePlayoffGame | null;
   // A consolation bye week: both bye teams (their scores still count) and who I play next.
   playoff_bye?: {
-    me: ByeSide; them: ByeSide | null; next_week: number | null; next_vs: string | null;
+    me: ByeSide; them: ByeSide | null; matchup_id?: number | null; next_week: number | null; next_vs: string | null;
     feeder: { kind: 'w' | 'l'; names: string[] } | null;
   } | null;
   // The champion once the title game is final (stays on Home for 10 days).

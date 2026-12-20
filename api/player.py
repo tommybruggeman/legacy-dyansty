@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from api import cache, nfl_live, player_cards, projections, props, sleeper
 from api.home import EASTERN
 from api.teams import _f, _text
-from league_ai import injury_outlook
+from league_ai import injury_outlook, news_timeline
 from league_ai.nfl_data import (
     add_weather,
     bye_weeks_from_games,
@@ -516,8 +516,11 @@ DAY_PRACTICE = {"DNP": "Did not practice", "Limited": "Limited practice", "Full"
 
 def health(
     meta: dict[str, Any], espn: dict[str, Any] | None, practice: list[dict[str, Any]], episodes: list[dict[str, Any]], season: int,
-    estimate: dict[str, Any] | None = None, days: list[dict[str, Any]] | None = None,
+    estimate: dict[str, Any] | None = None, days: list[dict[str, Any]] | None = None, current_week: int | None = None,
 ) -> dict[str, Any]:
+    """current_week is the NFL week his team plays next. A practice report older than last week's is left
+    out: a player on IR drops off the weekly report, so his newest one can be months old (Week 5 for a
+    Week 6 injury) and would read as this week's."""
     status = _text(meta.get("injury_status")) or _text((espn or {}).get("status"))
     if status.lower() in HEALTHY:
         status = ""
@@ -546,6 +549,8 @@ def health(
                 "injury": same.get("injury"),
                 "days": [{"day": d.get("day"), "practice": d.get("practice")} for d in practiced],
             }
+    if this_week and current_week and this_week["week"] < current_week - 1:
+        this_week = None
     missed = []
     for e in episodes[:4]:
         games = int(e.get("games_missed") or 0)
@@ -570,7 +575,7 @@ def health(
 
 
 PLAYED = ("started", "bench", "free_agent")
-OUT_WORDS = {"out", "ir", "injured reserve", "pup", "pup-r", "suspended", "sus", "doubtful-out", "nfi"}
+OUT_WORDS = {"out", "ir", "injured reserve", "pup", "pup-r", "suspended", "sus", "doubtful-out", "nfi", "away", "retired"}
 
 
 def current_injury(h: dict[str, Any], season: int) -> None:
@@ -662,6 +667,15 @@ def injury_report(h: dict[str, Any], log: list[dict[str, Any]], schedule: dict[i
         "detail": detail,
         "news": news,
     }
+
+
+def news_return(espn: dict[str, Any] | None, games: list[dict[str, Any]], team: str | None) -> dict[str, Any] | None:
+    """When the latest news says he's due back (coach / reporter timeline), as his team's game week."""
+    espn = espn or {}
+    if not team:
+        return None
+    return news_timeline.read(espn.get("short_comment"), espn.get("long_comment"), espn.get("reported_at"), games, team,
+                              datetime.now(EASTERN).date(), code=team_code)
 
 
 def injury_name(meta: dict[str, Any], espn: dict[str, Any] | None, practice: list[dict[str, Any]]) -> str | None:
@@ -861,15 +875,25 @@ def page_extras(
     if _text(meta.get("injury_status")) or _text((got["espn"] or {}).get("status")):
         injury = _safe(lambda: injury_name(meta, got["espn"], got["practice"] or []), None)
         estimate = _safe(lambda: injury_estimate(load_injury_episodes(client, injury), pos, injury), None) if injury else None
-    h = health(meta, got["espn"], got["practice"] or [], got["episodes"] or [], season, estimate, got["practice_days"] or [])
+    current_week = (upcoming or {}).get("week") or (max((int(g["week"]) for g in done), default=0) + 1 if done else None)
+    h = health(meta, got["espn"], got["practice"] or [], got["episodes"] or [], season, estimate, got["practice_days"] or [], current_week)
     h["report"] = _safe(lambda: injury_report(h, log, schedule_by_week(games, team) if team else {}, got["espn"], got["last_season"]), None)
     current_injury(h, season)
     is_out = bool((h.get("report") or {}).get("on_ir")) or _text(h.get("status")).lower() in OUT_WORDS
     if upcoming and not upcoming.get("bye") and is_out:
         upcoming["out"] = h.get("status")  # on IR / ruled out: no projection to show
         upcoming["projected"] = None
-    h["call"] = _safe(lambda: player_cards.play_call(h, pos, got["espn"], got["rates"] or {}, player_cards.game_date((upcoming or {}).get("kickoff"))), None)
+    h["news_return"] = _safe(lambda: news_return(got["espn"], games, team), None) if not h.get("healthy") else None
+    espn_for_call = got["espn"]
+    if h.get("news_return") and news_timeline.return_date(h["news_return"]):
+        espn_for_call = {**(got["espn"] or {}), "return_date": news_timeline.return_date(h["news_return"])}  # the news is newer than ESPN's date
+    h["call"] = _safe(lambda: player_cards.play_call(h, pos, espn_for_call, got["rates"] or {}, player_cards.game_date((upcoming or {}).get("kickoff"))), None)
     h["summary"] = player_cards.news_summary(got["espn"]) if not h.get("healthy") else None
+    if _text(h.get("status")) in ("Away", "Retired"):  # stepping away / retired: the headlines, not an injury sheet
+        from api import player_news
+        h["away"] = (_safe(lambda: player_news.for_player(client, player_id), None) if h["status"] == "Away" else None) \
+            or {"status": h["status"], "official": h["status"] == "Retired" or None, "since": None, "headlines": []}
+        h["estimate"] = None
     career = got["career"] or []
     ranks = _safe(lambda: player_cards.finishes(client, player_id, pos, {int(r["season"]) for r in career}, season), {})
     scored = [w["points"] for w in league_weeks if w.get("points")]
