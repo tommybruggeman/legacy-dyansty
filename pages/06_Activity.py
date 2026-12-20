@@ -75,7 +75,7 @@ def _feed(league_id: str, sleeper_id: str, current: tuple[int, int], week: int, 
     contracts = {str(r.get("sleeper_player_id")): {"salary": r.get("contract_cap_hit") or r.get("cap_hit"), "years": r.get("contract_years_left")}
                  for r in (states[0].get("roster", []) if states else []) if r.get("sleeper_player_id")}
     return activity.feed(_client, league_id, sleeper_id, current, teams.league_teams(_client, league_id), contracts, week=week,
-                         dead_cap=activity.dead_cap_index(states))
+                         dead_cap=activity.dead_cap_index(states), cap_rows=activity.trade_cap_rows(states))
 
 
 try:

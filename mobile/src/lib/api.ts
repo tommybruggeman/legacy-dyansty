@@ -743,7 +743,7 @@ export type TradePlayer = {
 };
 export type TradeSide = {
   owner: string; team_id: string | null; players: TradePlayer[]; picks: { label: string; original_owner: string | null }[];
-  faab: number; cap_change: number; points_since?: number; market_now?: number; market_share?: number | null;
+  faab: number; cap_years?: { season: number; amount: number }[]; cap_change: number; points_since?: number; market_now?: number; market_share?: number | null;
 };
 export type Trade = {
   kind: 'trade'; id: string; season: number; week: number; date: string; at: string; owners: string[]; sides: TradeSide[];

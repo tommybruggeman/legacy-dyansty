@@ -122,7 +122,8 @@ export function LatestActivity() {
 const who = (name: string | null | undefined, me: string | null) => (name === me ? 'You' : shortOwner(name));
 export function activityLine(i: ActivityItem, me: string | null): string {
   if (i.kind === 'trade') {
-    const got = (s: TradeSide) => [...s.players.map((p) => p.name), ...s.picks.map((p) => p.label), ...(s.faab > 0 ? [`${money(s.faab)} cap`] : [])].join(', ') || 'nothing';
+    const got = (s: TradeSide) => [...s.players.map((p) => p.name), ...s.picks.map((p) => p.label), ...(s.faab > 0 ? [`${money(s.faab)} cap`] : []),
+      ...(s.cap_years ?? []).filter((y) => y.amount > 0).map((y) => `${money(y.amount)} ${y.season} cap`)].join(', ') || 'nothing';
     return i.sides.map((s) => `${who(s.owner, me)} get${s.owner === me ? '' : 's'} ${got(s)}`).join(' · ');
   }
   if (i.kind === 'draft') return `${i.season} draft: ${i.picks.length} picks`;
@@ -192,6 +193,9 @@ function TradeSideView({ side, me, first, played }: { side: TradeSide; me: strin
         </View>
       ))}
       {side.faab > 0 ? <Text style={[styles.sub, styles.faab]}>{`+${money(side.faab)} cap space`}</Text> : null}
+      {(side.cap_years ?? []).filter((y) => y.amount > 0).map((y) => (
+        <Text key={y.season} style={[styles.sub, styles.faab]}>{`+${money(y.amount)} cap space in ${y.season}`}</Text>
+      ))}
     </View>
   );
 }
