@@ -91,7 +91,8 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
   const amount = bid ?? String(data.my_bid?.bid ?? 1);
   const value = /^\d+$/.test(amount) ? Number(amount) : NaN;
   const dropId = drop === undefined ? data.my_bid?.drop_player_id ?? null : drop;
-  // Taxi and IR players can be dropped too, but they don't hold a roster spot, so dropping one doesn't make room.
+  // Taxi and IR players can be dropped too (Tommy, 2026-12-20: normal rules, as long as the roster stays within its
+  // limit). They don't hold a roster spot, so dropping one doesn't make room on a full roster.
   const roster = [...data.players.filter((p) => !p.designation), ...data.players.filter((p) => p.designation)];
   const dropping = data.players.find((p) => p.player_id === dropId) ?? null;
   const salary = sunday ? 1 : Math.max(1, value || 0); // a $0 win still signs at $1
@@ -166,9 +167,9 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
         </>
       )}
 
-      {data.roster_full ? (
+      {data.roster_full || roster.some((p) => p.designation) ? (
         <>
-          <Text style={styles.label}>YOUR ROSTER IS FULL · PICK WHO TO DROP</Text>
+          <Text style={styles.label}>{data.roster_full ? 'YOUR ROSTER IS FULL · PICK WHO TO DROP' : 'DROP SOMEONE TOO? (OPTIONAL)'}</Text>
           <ScrollView style={styles.list} {...sheetScroll}>
             {roster.map((p) => {
               const on = dropId === p.player_id;
@@ -189,13 +190,14 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
             })}
           </ScrollView>
         </>
-      ) : (
+      ) : null}
+      {!data.roster_full ? (
         <View style={styles.sum}>
           <Stat label="Roster" value={data.roster_slots ? `${data.roster_count ?? 0} of ${data.roster_slots}` : 'Open spot'} />
           <Stat label="Salary if you win" value={`${usd(salary)} this season`} />
           <Stat label="Cap after" value={after < 0 ? `${usd(-after)} over` : `${usd(after)} left`} tone={after < 0 ? 'red' : undefined} />
         </View>
-      )}
+      ) : null}
 
       {!bad && after < 0 && !needDrop ? (
         <Text style={styles.warn}>A win puts you {usd(-after)} over the cap. Get under before Sunday's first kickoff or you forfeit that week.</Text>
