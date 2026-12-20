@@ -1,5 +1,5 @@
 name: VM watcher logs (diagnostic)
-# Temporary: watcher health after deploy (retry 5). Numbers/status only (public logs).
+# Temporary: watcher health after deploy (restart LA). Numbers/status only (public logs).
 on:
   push:
     branches: [claude/vm-logs]
@@ -14,4 +14,4 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command 'uptime; ps -eo pid,etime,time,args | grep -E "[p]ip|[l]ive_|[p]ractice|[s]tartup-script" | cut -c1-110; systemctl is-active legacy-live-activity; sudo systemctl cat legacy-watcher 2>/dev/null | grep -c LIVE_ACTIVITY; cat /run/legacy-live-games 2>&1; for p in $(pgrep -f "live_activity_watcher|live_watcher.py"); do echo "$p $(sudo ls -l /proc/$p/fd 2>/dev/null | grep -c socket) sockets"; done; sudo ss -tnp 2>/dev/null | grep -E ":443" | grep -E "17\.[0-9]+\." | awk "{print \$5}" | head -3; sudo journalctl -u legacy-live-activity -u legacy-watcher --since "-15min" --no-pager -o short-iso | grep -E "pass [0-9]+:|ERROR|APNS|live activity" | cut -c1-170 | tail -12; sudo journalctl -u google-startup-scripts --since "-50min" --no-pager | tail -3 | cut -c1-170'
+            --command 'sudo git -C /opt/legacy log -1 --format=%h; sudo grep -c JobsClient /opt/legacy/services/team_roster_state.py; sudo systemctl restart legacy-live-activity; sleep 150; ps -eo pid,etime,time,args | grep [l]ive_activity | cut -c1-100; sudo journalctl -u legacy-live-activity --since "-150s" --no-pager -o short-iso | grep -v streamlit | cut -c1-170 | tail -12'
