@@ -1,13 +1,14 @@
-"""Taxi rows the app reads (rookie_taxi_assignments) vs the ones roster room used to read (season_roster_assignments); ids only. League AI checks: move_check."""
+"""One team's contracts for three players + its week 15 lineup (ids only). League AI checks: move_check."""
 import os
 from supabase import create_client
 
 c = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
 lid = next(x["league_id"] for x in c.table("league_app_transactions").select("league_id,went_live_at").execute().data if x.get("went_live_at"))
-sid = c.table("league_seasons").select("id").eq("league_id", lid).eq("season", 2026).execute().data[0]["id"]
-rows = c.table("rookie_taxi_assignments").select("*").eq("league_id", lid).execute().data or []
-for r in rows:
-    print("[rookie_taxi]", r["player_id"], str(r["league_team_id"])[:8], "season_row", r["league_season_id"] == sid, "locked", r.get("locked"), "unlocked_at", r.get("unlocked_at"))
-sra = c.table("season_roster_assignments").select("roster_designation").eq("league_season_id", sid).execute().data or []
-from collections import Counter
-print("[season_roster_assignments 2026]", Counter(x["roster_designation"] for x in sra))
+for pid in ("8205", "9506", "13424"):
+    r = c.table("contract_agreements").select("league_team_id,status,superseded_by_contract_id,updated_at").eq("league_id", lid).eq("player_id", pid).order("updated_at", desc=True).limit(3).execute().data
+    print("[contract]", pid, [(str(x["league_team_id"])[:8], x["status"], bool(x["superseded_by_contract_id"]), str(x["updated_at"])[:19]) for x in r])
+for l in c.table("league_lineups").select("league_team_id,week,slots,updated_at").eq("league_id", lid).eq("season", 2026).eq("week", 15).execute().data:
+    if str(l["league_team_id"]).startswith("bfc43a46"):
+        print("[lineup]", l["updated_at"], [(s.get("slot"), s.get("player_id")) for s in l["slots"]])
+ev = c.table("contract_events").select("event_type,player_id,source,created_at").eq("league_id", lid).in_("player_id", ["8205", "9506"]).gte("created_at", "2026-12-20T00:00:00Z").execute().data
+print("[events today]", ev)
