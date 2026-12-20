@@ -48,7 +48,7 @@ jobs:
             # where owners spend time in the app and website (numbers only, owners unnamed)
             # our own player status feed (ESPN report) vs the app's nightly Sleeper status; saves nothing
             status_probe) python -m scripts.status_probe ;;
-            move_check) python -m scripts.move_check3 ;;
+            move_check) python -m scripts.move_check4 ;;
             # an ESPN league read the way the app reads it, and scored by our engine vs ESPN (numbers only; minutes = ESPN league id)
             espn_league_check) python -m scripts.espn_league_check "${{ inputs.minutes == '230' && '1086064' || inputs.minutes }}" 2026 4 ;;
             news_probe) PROBE_MODE=tool python -m scripts.news_probe ;;
