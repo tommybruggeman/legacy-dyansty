@@ -53,7 +53,8 @@ def _text(v: Any) -> str:
 
 
 def _norm(text: str) -> str:
-    text = re.sub(r"[’']", "", text.lower())
+    text = re.sub(r"[’']s\b", "", text.lower())  # possessive: "Bucky Irving's" is still Bucky Irving
+    text = re.sub(r"[’']", "", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
     text = re.sub(r"\s+(jr|sr|ii|iii|iv|v)(?= |$)", "", text).strip()
     return f" {text} "
@@ -78,8 +79,25 @@ def name_index(players: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return {n: ids[0] for n, ids in seen.items() if len(ids) == 1}
 
 
+GAP_WORDS = 8  # the story word has to follow his name within this many words
+
+
+def subject(title: str, name: str) -> bool:
+    """True when the player is who the story is about: his name comes first and the retiring / stepping-away / back
+    words follow it closely. "Sean Payton announces retirement plans ... from Bo Nix" is about Payton, not Nix."""
+    t = _norm(title)
+    at = t.find(name)
+    if at < 0:
+        return False
+    after = t[at + len(name):]
+    hit = AWAY.search(after) or BACK.search(after)
+    return bool(hit) and len(after[:hit.start()].split()) <= GAP_WORDS
+
+
 def match(headlines: Iterable[Mapping[str, Any]], names: Mapping[str, str]) -> list[dict[str, Any]]:
-    """Headlines -> one row per (player, headline) that says he's leaving or back."""
+    """Headlines -> one row per headline that says a player is leaving or back. The headline must name exactly one
+    player (a story with two, like "Bucky Irving's message about Bo Nix resurfaces amid retirement buzz", is skipped:
+    we can't tell who it's about), and he must be its subject (subject())."""
     out = []
     for h in headlines:
         title = _text(h.get("title"))
@@ -87,10 +105,11 @@ def match(headlines: Iterable[Mapping[str, Any]], names: Mapping[str, str]) -> l
         if not kind:
             continue
         t = _norm(title)
-        for name, sid in names.items():
-            if name in t:
-                out.append({"sleeper_id": sid, "kind": kind, "title": title, "source": _text(h.get("source")),
-                            "url": _text(h.get("url")), "published_at": h["published_at"]})
+        hits = [(name, sid) for name, sid in names.items() if name in t]
+        if len(hits) != 1 or not subject(title, hits[0][0]):
+            continue
+        out.append({"sleeper_id": hits[0][1], "kind": kind, "title": title, "source": _text(h.get("source")),
+                    "url": _text(h.get("url")), "published_at": h["published_at"]})
     return out
 
 
@@ -209,7 +228,8 @@ def refresh(client: Any, get_text: Callable[[str], str], now: datetime | None = 
     except Exception:
         print("player news: table missing (sql/player-news.sql); skipping", flush=True)
         return []
-    found = match(headlines(get_text), name_index(_players(client)))
+    names = name_index(_players(client))
+    found = match(headlines(get_text), names)
     rows = [{**r, "published_at": r["published_at"].isoformat()} for r in found if r["url"]]
     if rows:
         client.table("nfl_player_news").upsert(rows, on_conflict="sleeper_id,url").execute()
@@ -220,6 +240,9 @@ def refresh(client: Any, get_text: Callable[[str], str], now: datetime | None = 
         for i in range(0, len(ids), 200):
             news += (client.table("nfl_player_news").select("sleeper_id,kind,title,source,url,published_at")
                      .in_("sleeper_id", ids[i:i + 200]).gte("published_at", (now - STALE - WINDOW).isoformat()).execute().data or [])
+    # judge saved headlines by today's matching rules too, so a story an older rule took wrongly stops counting
+    news = [n for n in news if any(r["sleeper_id"] == str(n["sleeper_id"]) for r in
+                                   match([{**n, "published_at": n["published_at"]}], names))]
     want = flags(news, now)
     official = _official(client, sorted(touched))
     want = {sid: f for sid, f in want.items() if official.get(sid) != "Retired"}
