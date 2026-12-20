@@ -67,6 +67,28 @@ def group(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return sorted(trades, key=lambda t: (t["at"], t["id"]), reverse=True)
 
 
+def add_future_cap(trades: list[dict[str, Any]], cap_rows: Iterable[Mapping[str, Any]]) -> None:
+    """Cap space a trade moves in later seasons, per side: side["cap_years"] = [{season, amount}], amount > 0 = received.
+
+    Sleeper could only move this season's FAAB, so later-season cap from a Sleeper trade is posted straight to
+    cap_adjustments ('trade_carryover' rows whose note names the Sleeper transaction id). App trades carry it on their
+    own cap items (api/activity.app_trade_cards), so only Sleeper trades are filled here. Sides match on team id,
+    falling back to owner name."""
+    rows = [r for r in cap_rows if r.get("adjustment_type") == "trade_carryover" and r.get("note")]
+    for t in trades:
+        if str(t.get("id", "")).startswith("app-"):
+            continue
+        tid = re.compile(rf"\b{re.escape(str(t['id']))}\b")
+        mine = [r for r in rows if int(r.get("season") or 0) > int(t.get("season") or 0) and tid.search(str(r["note"]))]
+        for side in t["sides"]:
+            years: dict[int, float] = defaultdict(float)
+            for r in mine:
+                same_team = side.get("team_id") and str(r.get("league_team_id") or "") == str(side["team_id"])
+                if same_team or str(r.get("owner_name") or "").casefold() == str(side["owner"]).casefold():
+                    years[int(r["season"])] -= _f(r.get("amount"))  # +amount = sends (costs cap), so received = -amount
+            side["cap_years"] = [{"season": y, "amount": round(a, 2)} for y, a in sorted(years.items()) if round(a, 2)]
+
+
 def season_leagues(sleeper_id: str, get: Callable[..., Any] = sleeper.get) -> dict[int, str]:
     """season -> Sleeper league id, walking previous_league_id back from the current league."""
     out: dict[int, str] = {}
