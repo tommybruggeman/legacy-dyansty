@@ -1,5 +1,5 @@
 name: VM watcher logs (diagnostic)
-# Temporary: VM CPU on the last Sunday + watcher timings. Numbers only (public logs).
+# Temporary: watcher health + Live Activity pass timings. Numbers/status only (public logs).
 on:
   push:
     branches: [claude/vm-logs]
@@ -14,4 +14,4 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command "ps -eo pid,etime,args | grep [l]a_probe | cut -c1-80; free -m; uptime"
+            --command 'uptime; free -m; systemctl is-active legacy-watcher legacy-live-activity legacy-alerts legacy-status; git -C /opt/legacy log -1 --format=%h_%cd 2>/dev/null || sudo find / -maxdepth 3 -name scripts -path "*legacy*" 2>/dev/null | head -3; echo ---LA; sudo journalctl -u legacy-live-activity --since "-4h" --no-pager -o short-iso | grep -E "pass |APNS|ERROR|Started|Stopped|done" | cut -c1-160 | tail -60; echo ---WATCH; sudo journalctl -u legacy-watcher --since "-30min" --no-pager -o short-iso | cut -c1-140 | tail -25; echo ---TOP; top -bn1 | head -15'
