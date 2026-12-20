@@ -1,5 +1,5 @@
 name: VM watcher logs (diagnostic)
-# Temporary: watcher health after deploy (restart LA). Numbers/status only (public logs).
+# Temporary: watcher health after deploy (after restart). Numbers/status only (public logs).
 on:
   push:
     branches: [claude/vm-logs]
@@ -14,4 +14,4 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command 'sudo git -C /opt/legacy log -1 --format=%h; sudo grep -c JobsClient /opt/legacy/services/team_roster_state.py; sudo systemctl restart legacy-live-activity; sleep 150; ps -eo pid,etime,time,args | grep [l]ive_activity | cut -c1-100; sudo journalctl -u legacy-live-activity --since "-150s" --no-pager -o short-iso | grep -v streamlit | cut -c1-170 | tail -12'
+            --command 'uptime; ps -eo pid,etime,time,args | grep -E "[l]ive_|[p]ip " | cut -c1-100; sudo journalctl -u legacy-live-activity --since "-12min" --no-pager -o short-iso | grep -v streamlit | cut -c1-170 | tail -12'
