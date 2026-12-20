@@ -16,13 +16,13 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     print("[now]", now.isoformat())
     on = {r["league_id"]: r["enabled"] for r in c.table("league_app_transactions").select("league_id,enabled").execute().data or []}
-    rows = (c.table("contract_agreements").select("id,league_id,league_team_id,player_id,status,superseded_by_contract_id,acquisition_type,created_at")
+    rows = (c.table("contract_agreements").select("*")
             .in_("player_id", [drop_id, add_id, bench_id]).in_("status", ["active", "scheduled"]).execute().data or [])
     team = None
     for r in rows:
         if r["superseded_by_contract_id"]:
             continue
-        print("[contract]", r["player_id"], "league", r["league_id"][:8], "team", r["league_team_id"][:8], r["status"], r["acquisition_type"], str(r["created_at"])[:19],
+        print("[contract]", r["player_id"], "league", r["league_id"][:8], "team", r["league_team_id"][:8], r["status"], str(r.get("created_at"))[:19],
               "app_moves_on" if on.get(r["league_id"]) else "app_moves_OFF")
         if r["player_id"] == bench_id and on.get(r["league_id"]):
             team, lid = r["league_team_id"], r["league_id"]
@@ -36,16 +36,16 @@ def main() -> int:
     for g in games:
         if {g["home_team"], g["away_team"]} & {"DET", "TB", "IND", "KC"}:
             print("[game]", g)
-    claims = c.table("app_waiver_claims").select("id,league_team_id,player_id,bid,drop_player_id,status,process_at,created_at,result").eq("league_id", lid) \
+    claims = c.table("app_waiver_claims").select("*").eq("league_id", lid) \
         .gte("created_at", (now - timedelta(days=6)).isoformat()).execute().data or []
     for cl in claims:
         mine = cl["league_team_id"] == team
         if mine or cl["player_id"] in (drop_id, add_id, bench_id):
-            print("[claim]", "MY_TEAM" if mine else "other", cl["player_id"], cl["bid"], cl["drop_player_id"], cl["status"], cl["process_at"], cl["created_at"], cl.get("result"))
-    ev = c.table("contract_events").select("event_type,player_id,source,created_at,league_team_id").eq("league_id", lid) \
+            print("[claim]", "MY_TEAM" if mine else "other", cl["player_id"], cl["bid"], cl["drop_player_id"], cl["status"], cl["process_at"], cl.get("created_at"), cl.get("outcome") or cl.get("reason") or cl.get("result"))
+    ev = c.table("contract_events").select("*").eq("league_id", lid) \
         .gte("created_at", (now - timedelta(days=2)).isoformat()).execute().data or []
     for e in ev:
-        print("[event]", e["event_type"], e["player_id"], e["source"], str(e["created_at"])[:19], "MY_TEAM" if e["league_team_id"] == team else "other")
+        print("[event]", e["event_type"], e["player_id"], e["source"], str(e.get("created_at"))[:19], "MY_TEAM" if e["league_team_id"] == team else "other")
     lu = c.table("league_lineups").select("week,slots,updated_at").eq("league_id", lid).eq("league_team_id", team).gte("week", 14).execute().data or []
     for l in lu:
         print("[lineup]", l["week"], l["updated_at"], [(s.get("slot"), s.get("player_id")) for s in l["slots"]])
