@@ -91,14 +91,15 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
   const amount = bid ?? String(data.my_bid?.bid ?? 1);
   const value = /^\d+$/.test(amount) ? Number(amount) : NaN;
   const dropId = drop === undefined ? data.my_bid?.drop_player_id ?? null : drop;
-  const roster = data.players.filter((p) => !p.designation);
+  // Taxi and IR players can be dropped too, but they don't hold a roster spot, so dropping one doesn't make room.
+  const roster = [...data.players.filter((p) => !p.designation), ...data.players.filter((p) => p.designation)];
   const dropping = data.players.find((p) => p.player_id === dropId) ?? null;
   const salary = sunday ? 1 : Math.max(1, value || 0); // a $0 win still signs at $1
   const left = capLeft(data);
   const after = left + frees(dropping) - salary;
   const ceiling = data.salary_cap ?? 225;
   const bad = !sunday && (Number.isNaN(value) || value > ceiling);
-  const needDrop = data.roster_full && !dropping;
+  const needDrop = data.roster_full && (!dropping || !!dropping.designation);
   const set = (n: number) => setBid(String(Math.max(0, Math.min(ceiling, n))));
   const room = Math.max(0, Math.floor(left + frees(dropping)));
   const runs = `runs ${data.next_run.replace(' 3 AM', ' 3 AM ET')}`;
@@ -179,6 +180,7 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
                     <Text style={ui.sub} numberOfLines={1}>
                       {contract(p)}
                       {p.locked ? ' · Locked, his game started' : on ? <Text style={{ color: p.dead_cap.total ? RED : GREEN }}>{` · ${deadText(p)}`}</Text> : null}
+                      {p.designation ? ` · ${p.designation === 'ir' ? 'IR' : 'Taxi'}, doesn't free a spot` : null}
                     </Text>
                   </View>
                   <View style={[styles.radio, on && styles.radioOn]} />
@@ -203,7 +205,11 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
       <Pressable disabled={off} onPress={send} style={[styles.btn, off && styles.btnOff]}>
         {busy ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.btnText}>{label}{dropping ? ` · drop ${shortName(dropping.name)}` : ''}</Text>}
       </Pressable>
-      {needDrop && !data.locked ? <Text style={[ui.sub, styles.center]}>Pick someone to drop first.</Text> : null}
+      {needDrop && !data.locked ? (
+        <Text style={[ui.sub, styles.center]}>
+          {dropping ? `${shortName(dropping.name)} is on ${dropping.designation === 'ir' ? 'IR' : 'taxi'}, so dropping him doesn't open a spot. Drop him from My Team, then pick someone else here.` : 'Pick someone to drop first.'}
+        </Text>
+      ) : null}
       {data.my_bid && !sunday ? (
         <Pressable onPress={cancel} disabled={busy} hitSlop={8}><Text style={[styles.cancel, { color: RED }]}>Cancel my bid</Text></Pressable>
       ) : null}
