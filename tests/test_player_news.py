@@ -17,7 +17,10 @@ def h(title, source, hours=1):
 
 def test_kind_of():
     assert pn.kind_of("Bucs RB Bucky Irving appears to announce retirement: 'Closing a chapter'") == "away"
-    assert pn.kind_of("'7 logging off': Bucky Irving suggests he's retiring in social media post") == "away"
+    assert pn.kind_of("'7 logging off': Bucky Irving suggests he's retiring in social media post") is None  # speculation
+    assert pn.kind_of("Buccaneers running back Bucky Irving makes apparent retirement announcement") == "away"
+    assert pn.kind_of("Broncos urged to move on: should Bo Nix retire?") is None
+    assert pn.kind_of("Bo Nix away from the team for personal reasons") is None
     assert pn.kind_of("Bucky Irving 'retirement' takes weird twist after injury report") == "away"
     assert pn.kind_of("Bucky Irving says he is not expected to retire") == "back"
     assert pn.kind_of("Bucky Irving returns to practice") == "back"
@@ -37,6 +40,8 @@ def test_flag_needs_two_outlets_and_clears():
     one = pn.match([h("Bucky Irving appears to announce retirement", "Yahoo Sports")], names)
     assert pn.flags(one, NOW) == {}
     two = one + pn.match([h("Bucky Irving makes apparent retirement announcement", "NBC Sports", 2)], names)
+    assert pn.flags(two, NOW) == {}  # three outlets needed
+    two = two + pn.match([h("Buccaneers' Bucky Irving Makes Retirement Plans Clear", "Heavy", 3)], names)
     got = pn.flags(two, NOW)
     assert got["11584"]["flag"] == "Away"
     back = two + pn.match([h("Bucky Irving returns to the team", "ESPN", 0)], names)
@@ -74,4 +79,4 @@ def test_only_the_story_subject_is_matched():
         h("'7 logging off': Bucky Irving suggests he's retiring in social media post", "Yardbarker"),
     ], names)
     assert {r["sleeper_id"] for r in rows} == {"11584"}
-    assert len(rows) == 3
+    assert len(rows) == 2

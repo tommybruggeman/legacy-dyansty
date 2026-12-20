@@ -31,15 +31,19 @@ QUERIES = (
     'NFL "step away" football when:3d',
 )
 POSITIONS = {"QB", "RB", "WR", "TE", "K"}
-MIN_SOURCES = 2
+MIN_SOURCES = 3  # Tommy 2026-12-20: stepping away mid-season is rare; a false Away is worse than a late one
 WINDOW = timedelta(days=3)
 STALE = timedelta(days=21)
 FLAG = "Away"
 
-AWAY = re.compile(
-    r"\b(retir(?:e|es|ed|ing|ement)|stepp?(?:ing|s)? away|step away|walk(?:s|ing)? away|hang(?:s|ing)? (?:it|them|up)|"
-    r"logging off|closing (?:a|the) chapter|done with football|leav(?:e|es|ing) football|away from (?:the )?(?:team|game|football)|"
-    r"left the team|personal reasons)\b", re.I)
+# Only the plain words for it: retiring, or stepping away from football / the game / the NFL.
+AWAY = re.compile(r"\b(retir(?:e|es|ed|ing|ement)|stepp?(?:ing|s)? away from (?:football|the game|the nfl|the sport)|"
+                  r"step away from (?:football|the game|the nfl|the sport))\b", re.I)
+# Talk about it rather than news of it: opinion, rumor, someone else's message, a plan for after the season.
+SPECULATION = re.compile(
+    r"\b(should|could|would|might|may|urge[sd]?|calls? for|rumou?rs?|specul\w*|buzz|hint\w*|suggest\w*|consider\w*|"
+    r"thinking|ponder\w*|question\w*|what if|someday|eventually|future|after (?:the |this )?season|resurfac\w*|message|"
+    r"reacts?|tribute|former|legend|mock\w*|joke\w*|trolls?)\b", re.I)
 BACK = re.compile(
     r"\b(un-?retir\w*|out of retirement|(?:not|isn'?t|won'?t|no plans to|denies|deny|reverses?|rules? out)(?:\W+\w+){0,3}?\W+retir\w*|"
     r"returns? to (?:the )?(?:team|practice|facility|building|football)|rejoin\w*|back (?:at|to) (?:practice|the team|work)|"
@@ -66,7 +70,7 @@ def kind_of(title: str) -> str | None:
         return None
     if BACK.search(title):
         return "back"
-    return "away" if AWAY.search(title) else None
+    return "away" if AWAY.search(title) and not SPECULATION.search(title) else None
 
 
 def name_index(players: Iterable[Mapping[str, Any]]) -> dict[str, str]:
