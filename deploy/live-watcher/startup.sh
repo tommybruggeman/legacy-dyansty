@@ -44,6 +44,10 @@ Wants=network-online.target
 
 [Service]
 EnvironmentFile=/etc/legacy-watcher.env
+# The Apple key for the lock screen Live Activity loop, which runs inside this process (LIVE_ACTIVITY=1). The file
+# is written further down; systemd reads it when the service starts at the end of this script.
+EnvironmentFile=-/etc/legacy-alerts.env
+Environment=LIVE_ACTIVITY=1 LIVE_FLAG=/run/legacy-live-games
 WorkingDirectory=$APP
 ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
 ExecStart=$APP/.venv/bin/python scripts/live_watcher.py
@@ -112,30 +116,11 @@ AccuracySec=15s
 WantedBy=timers.target
 UNIT
 
-# Lock screen Live Activities: always on (GitHub's game-window schedule started it up to 4 hours late). With no
-# activity running it checks Supabase once a minute; with one, every 15 seconds. Same env file as the alerts.
-cat > /etc/systemd/system/legacy-live-activity.service <<UNIT
-[Unit]
-Description=Legacy Dynasty lock screen Live Activity watcher
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-EnvironmentFile=/etc/legacy-alerts.env
-Environment=MAX_MINUTES=1500 INTERVAL=15
-WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
-ExecStart=$APP/.venv/bin/python scripts/live_activity_watcher.py
-Restart=always
-RestartSec=20
-MemoryMax=450M
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-# The daily 9:00 UTC update restarts it too, so it runs the latest code.
-sed -i 's|^ExecStart=/bin/systemctl restart legacy-watcher.service$|ExecStart=/bin/systemctl restart legacy-watcher.service legacy-live-activity.service|' \
-  /etc/systemd/system/legacy-watcher-update.service
+# Lock screen Live Activities (2026-12-11): the loop now runs inside the live stats watcher (LIVE_ACTIVITY=1 above),
+# woken the moment new stat lines are saved. Its own service is retired: on Sundays this 1 GB machine ran out of memory
+# with it as a separate Python process, and each lock screen refresh took 1-2 minutes instead of 15 seconds.
+systemctl disable --now legacy-live-activity.service 2>/dev/null || true
+rm -f /etc/systemd/system/legacy-live-activity.service
 
 # Player status watcher (Tommy, 2026-11-17: "a player ruled out on Friday should be updated the second it's
 # announced"): always on, reads ESPN's injury report every minute (rosters every 5) into our own player status and
@@ -159,8 +144,6 @@ MemoryMax=350M
 [Install]
 WantedBy=multi-user.target
 UNIT
-sed -i 's|^ExecStart=/bin/systemctl restart legacy-watcher.service legacy-live-activity.service$|ExecStart=/bin/systemctl restart legacy-watcher.service legacy-live-activity.service legacy-status.service|' \
-  /etc/systemd/system/legacy-watcher-update.service
 
 # Sleeper sync every 15 minutes (Tommy, 2026-11-17): GitHub's "every 15 minutes" schedule only ran about every 6 hours,
 # so trades and pickups reached the app hours late. Same job as .github/workflows/sleeper-sync.yml (kept as a backup);
@@ -219,6 +202,10 @@ EnvironmentFile=/etc/legacy-sync.env
 Environment=NFL_PRACTICE_STATE=/var/lib/legacy-practice.state
 WorkingDirectory=$APP
 ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
+# Sits out while 2+ NFL games are live (the stats watcher keeps the count in /run/legacy-live-games): no practice news
+# comes mid-game, and this job's memory pushed the live watchers into swap on Sundays. Thursday night (1 game) still runs.
+# (A stale count from a stopped watcher is ignored after 5 minutes. \$\$ is a plain \$ to systemd.)
+ExecCondition=/bin/sh -c 'f=/run/legacy-live-games; [ -n "\$\$(find \$\$f -mmin -5 2>/dev/null)" ] && [ "\$\$(cat \$\$f)" -ge 2 ] && exit 1; exit 0'
 ExecStart=/usr/bin/flock -n /run/legacy-practice.lock $APP/.venv/bin/python -m pipeline.nfl_data.run --practice
 TimeoutStartSec=600
 MemoryMax=400M
@@ -237,5 +224,16 @@ WantedBy=timers.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now legacy-watcher.service legacy-watcher-update.timer legacy-alerts.timer legacy-sleeper-sync.timer legacy-live-activity.service legacy-status.service legacy-practice.timer
-systemctl restart legacy-watcher.service legacy-live-activity.service legacy-status.service
+# The daily 9:00 UTC update restarts the always-on services on the latest code.
+cat > /etc/systemd/system/legacy-watcher-update.service <<UNIT
+[Unit]
+Description=Restart the live stats watcher on the latest code
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart legacy-watcher.service legacy-status.service
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now legacy-watcher.service legacy-watcher-update.timer legacy-alerts.timer legacy-sleeper-sync.timer legacy-status.service legacy-practice.timer
+systemctl restart legacy-watcher.service legacy-status.service
