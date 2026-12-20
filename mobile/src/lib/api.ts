@@ -432,7 +432,7 @@ export type PlayoffGame = {
 export type PlayoffWeek = {
   week: number; round: number; rounds: number; leg: number; legs: number; round_name: string; projected: boolean;
   start: number; last_week: number; tree: PlayoffGame[]; games: PlayoffGame[]; losers: PlayoffGame[];
-  byes: PlayoffTeam[]; champion: PlayoffTeam | null;
+  byes: PlayoffTeam[]; bye_matchup_id?: number | null; champion: PlayoffTeam | null;
 };
 
 export type CapYear = { season: number; used: number; space: number; dead_cap: number };
@@ -976,7 +976,7 @@ export type HomeData = {
   playoff_game?: HomePlayoffGame | null;
   // A consolation bye week: both bye teams (their scores still count) and who I play next.
   playoff_bye?: {
-    me: ByeSide; them: ByeSide | null; next_week: number | null; next_vs: string | null;
+    me: ByeSide; them: ByeSide | null; matchup_id?: number | null; next_week: number | null; next_vs: string | null;
     feeder: { kind: 'w' | 'l'; names: string[] } | null;
   } | null;
   // The champion once the title game is final (stays on Home for 10 days).
