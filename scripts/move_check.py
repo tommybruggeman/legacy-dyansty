@@ -49,8 +49,18 @@ def main() -> int:
     lu = c.table("league_lineups").select("week,slots,updated_at").eq("league_id", lid).eq("league_team_id", team).gte("week", 14).execute().data or []
     for l in lu:
         print("[lineup]", l["week"], l["updated_at"], [(s.get("slot"), s.get("player_id")) for s in l["slots"]])
-    members = c.table("league_memberships").select("user_id,league_team_id").eq("league_id", lid).eq("league_team_id", team).execute().data or []
-    users = [m["user_id"] for m in members]
+    allm = c.table("league_memberships").select("*").eq("league_id", lid).execute().data or []
+    tr = (c.table("league_teams").select("*").eq("id", team).execute().data or [{}])[0]
+    print("[team row keys]", sorted(k for k, v in tr.items() if v not in (None, "")))
+    oname = tr.get("owner_name")
+    for m in allm:
+        print("[membership]", "team", str(m.get("league_team_id"))[:8], "role", m.get("role"),
+              "owner_name_matches_this_team" if oname and (m.get("owner_name") or m.get("sleeper_username")) == oname else "",
+              "THIS_TEAM" if m.get("league_team_id") == team else "")
+    users = [m["user_id"] for m in allm if m.get("league_team_id") == team
+             or (oname and (m.get("owner_name") or m.get("sleeper_username")) == oname)]
+    lw = c.table("league_lineups").select("league_team_id,week,updated_at").eq("league_id", lid).execute().data or []
+    print("[lineups in league]", sorted((str(x["league_team_id"])[:8], x["week"]) for x in lw))
     print("[owners on team]", len(users))
     since = (now - timedelta(hours=20)).isoformat()
     for i, u in enumerate(users):
