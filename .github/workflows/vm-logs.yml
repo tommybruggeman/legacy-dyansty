@@ -1,5 +1,5 @@
 name: VM watcher logs (diagnostic)
-# Temporary: watcher health after deploy (retry). Numbers/status only (public logs).
+# Temporary: watcher health after deploy (retry 2). Numbers/status only (public logs).
 on:
   push:
     branches: [claude/vm-logs]
@@ -14,4 +14,4 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command 'sudo git -C /opt/legacy log -1 --format=%h; systemctl is-enabled legacy-live-activity; systemctl is-active legacy-live-activity; sudo systemctl cat legacy-watcher | grep -E "Environment|ExecStart" | grep -v KEY | cut -c1-120; echo ---LAJ; sudo journalctl -u legacy-live-activity --since "-20min" --no-pager -o short-iso | grep -E "pass|ERROR|APNS|Start|Stop" | cut -c1-170 | tail -15; echo ---W; sudo journalctl -u legacy-watcher --since "-20min" --no-pager -o short-iso | grep -iE "activity|ERROR|pass [0-9]+: [0-9]" | grep -v summaries | cut -c1-170 | tail -20; ls -la /run/legacy-live-games 2>&1; cat /run/legacy-live-games 2>&1'
+            --command 'uptime; ps -eo etime,args | grep -E "[s]tartup|[p]ip|[l]ive_" | cut -c1-110; systemctl is-active legacy-live-activity; sudo systemctl cat legacy-watcher | grep -c LIVE_ACTIVITY; echo ---LAJ; sudo journalctl -u legacy-live-activity --since "-30min" --no-pager -o short-iso | grep -vE "^-- " | cut -c1-170 | tail -8; echo ---W; sudo journalctl -u legacy-watcher --since "-30min" --no-pager -o short-iso | grep -vE "summaries|git\[" | cut -c1-170 | tail -12; cat /run/legacy-live-games 2>&1; sudo journalctl -u google-startup-scripts --since "-40min" --no-pager | tail -5 | cut -c1-170'
