@@ -35,6 +35,9 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY: ${{ inputs.check == 'move_check' && secrets.SUPABASE_ANON_KEY || '' }}
+          SYNC_BOT_EMAIL: ${{ inputs.check == 'move_check' && secrets.SYNC_BOT_EMAIL || '' }}
+          SYNC_BOT_PASSWORD: ${{ inputs.check == 'move_check' && secrets.SYNC_BOT_PASSWORD || '' }}
           REPORT_DETAIL: ${{ vars.REPORT_DETAIL }}
           LEAGUE_AI_IDEA_LOG: "off"
           # only the paid answer test set uses the model key
