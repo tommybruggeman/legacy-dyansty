@@ -758,7 +758,7 @@ def run(client: Any, now: datetime) -> None:
             from pipeline.nfl_data.common import fetch_json
             CHANGES[:] = player_status.refresh(client, lambda url: fetch_json(url, timeout=30), now)
         except Exception as exc:
-            print(f"player status: failed ({type(exc).__name__})", flush=True)
+            print(f"player status: failed ({player_status.where(exc)})", flush=True)
     run_leagues(client, now, PRODUCERS)
 
 
