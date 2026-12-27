@@ -100,6 +100,16 @@ class TeamStateTests(unittest.TestCase):
     def test_read_failure_and_invalid_payload_fail_closed(self):
         with self.assertRaises(CanonicalTeamStateError):load_team_state(Client(None,RuntimeError("403")),"l1",2026)
         with self.assertRaises(CanonicalTeamStateError):load_team_state(Client([]),"l1",2026)
+    def test_service_jobs_fall_back_to_the_whole_league_jobs_reader(self):
+        class Jobs(Client):
+            def rpc(self,name,params):
+                self.calls.append((name,params))
+                return Rpc(None,RuntimeError("401")) if name=="read_canonical_team_state_authenticated" else Rpc(self.payload)
+        client=Jobs(snapshot());load_team_state(client,"l1",2026)
+        self.assertEqual(client.calls[1],("read_canonical_team_state_for_jobs",{"p_league_id":"l1","p_season":2026}))
+        team=Jobs(snapshot())
+        with self.assertRaises(CanonicalTeamStateError):load_team_state(team,"l1",2026,"t1")
+        self.assertEqual(len(team.calls),1)
     def test_targeted_cache_epoch(self):
         state={};self.assertEqual(invalidate_team_state_session_cache(state),1);self.assertEqual(invalidate_team_state_session_cache(state),2)
     def test_roster_designation_normalizes_only_canonical_values(self):
