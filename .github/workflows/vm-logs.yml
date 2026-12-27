@@ -1,5 +1,5 @@
 name: VM watcher logs (diagnostic)
-# Temporary: watcher health after deploy (after restart). Numbers/status only (public logs).
+# Temporary, read-only: VM service health + error counts (types/counts only, no names; public logs). Numbers/status only (public logs).
 on:
   push:
     branches: [claude/vm-logs]
@@ -13,5 +13,18 @@ jobs:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
-          gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no \
-            --command 'uptime; ps -eo pid,etime,time,args | grep -E "[l]ive_|[p]ip " | cut -c1-100; sudo journalctl -u legacy-live-activity --since "-12min" --no-pager -o short-iso | grep -v streamlit | cut -c1-170 | tail -12'
+          cat > r.sh <<'REMOTE'
+          uptime; free -m | head -2; df -h / | tail -1
+          echo "VM code: $(git -C /opt/legacy log -1 --format='%h %ci')"
+          for u in legacy-watcher legacy-alerts legacy-status legacy-sleeper-sync legacy-practice legacy-live-activity legacy-watcher-update; do
+            echo "=== $u"
+            systemctl show $u.service -p ActiveState,SubState,Result,NRestarts,ExecMainStartTimestamp,ExecMainExitTimestamp 2>/dev/null | tr '\n' ' '; echo
+            J=$(sudo journalctl -u $u --since "-48h" --no-pager -o cat 2>/dev/null)
+            echo "lines48h=$(echo "$J" | wc -l) traceback=$(echo "$J" | grep -c Traceback) failed=$(echo "$J" | grep -ciE 'failed|error')"
+            echo "-- exception types (48h):"; echo "$J" | grep -oE '\b[A-Z][A-Za-z]+(Error|Exception|Warning)\b' | sort | uniq -c | sort -rn | head -12
+            echo "-- tags (48h):"; echo "$J" | grep -oE '\b[A-Z_]{6,}_(ERROR|FAILED|FALLBACK)\b|fell back|fallback|falling back|Sleeper rosters|status check failed|skipp(ed|ing) [a-z ]{0,20}' | sort | uniq -c | sort -rn | head -12
+            echo "-- module tags with failure words (48h):"; echo "$J" | grep -iE 'fail|error|fallback|fell back' | grep -oE '^\[[a-z_ ]+\]|^[a-z_]+:' | sort | uniq -c | sort -rn | head -10
+            echo "-- error lines by hour (UTC):"; sudo journalctl -u $u --since "-48h" --no-pager -o short-iso 2>/dev/null | grep -iE 'traceback|failed|error' | cut -c1-13 | sort | uniq -c | tail -12
+          done
+          REMOTE
+          gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no --command "bash -s" < r.sh
