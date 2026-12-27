@@ -14,17 +14,26 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - run: |
           cat > r.sh <<'REMOTE'
-          uptime; free -m | head -2; df -h / | tail -1
-          echo "VM code: $(git -C /opt/legacy log -1 --format='%h %ci')"
-          for u in legacy-watcher legacy-alerts legacy-status legacy-sleeper-sync legacy-practice legacy-live-activity legacy-watcher-update; do
-            echo "=== $u"
-            systemctl show $u.service -p ActiveState,SubState,Result,NRestarts,ExecMainStartTimestamp,ExecMainExitTimestamp 2>/dev/null | tr '\n' ' '; echo
-            J=$(sudo journalctl -u $u --since "-48h" --no-pager -o cat 2>/dev/null)
-            echo "lines48h=$(echo "$J" | wc -l) traceback=$(echo "$J" | grep -c Traceback) failed=$(echo "$J" | grep -ciE 'failed|error')"
-            echo "-- exception types (48h):"; echo "$J" | grep -oE '\b[A-Z][A-Za-z]+(Error|Exception|Warning)\b' | sort | uniq -c | sort -rn | head -12
-            echo "-- tags (48h):"; echo "$J" | grep -oE '\b[A-Z_]{6,}_(ERROR|FAILED|FALLBACK)\b|fell back|fallback|falling back|Sleeper rosters|status check failed|skipp(ed|ing) [a-z ]{0,20}' | sort | uniq -c | sort -rn | head -12
-            echo "-- module tags with failure words (48h):"; echo "$J" | grep -iE 'fail|error|fallback|fell back' | grep -oE '^\[[a-z_ ]+\]|^[a-z_]+:' | sort | uniq -c | sort -rn | head -10
-            echo "-- error lines by hour (UTC):"; sudo journalctl -u $u --since "-48h" --no-pager -o short-iso 2>/dev/null | grep -iE 'traceback|failed|error' | cut -c1-13 | sort | uniq -c | tail -12
-          done
+          echo "== code on VM (as root)"
+          sudo git -C /opt/legacy log -1 --format='%h %ci %s' | cut -c1-90
+          sudo git -C /opt/legacy status -sb | head -5
+          echo "github main: $(git ls-remote https://github.com/tommybruggeman/legacy-dyansty.git refs/heads/main | cut -c1-7)"
+          sudo stat -c '%U %y' /opt/legacy/.git/FETCH_HEAD /opt/legacy/.git/ORIG_HEAD 2>/dev/null
+          echo "== python + packages"
+          /opt/legacy/.venv/bin/python -V
+          /opt/legacy/.venv/bin/pip list 2>/dev/null | grep -iE '^(supabase|postgrest|gotrue|supabase-auth|realtime|storage3|httpx|requests|pandas|numpy|pydantic|streamlit|anthropic|feedparser) ' 
+          echo "== alerts since 17:55 UTC"
+          sudo journalctl -u legacy-alerts --since "2026-12-27 17:55" --no-pager -o cat | grep -oE 'OWN_LEAGUE_ERROR|CanonicalTeamStateError|AttributeError' | sort | uniq -c
+          echo "== distinct AttributeError messages (code text only), 48h, alerts + status"
+          sudo journalctl -u legacy-alerts -u legacy-status --since "-48h" --no-pager -o cat | grep -oE "AttributeError[^A-Z]{0,4}'[A-Za-z_]+' object has no attribute '[A-Za-z_]+'|AttributeError: [a-z_ .()]{0,80}|File \"[^\"]+\", line [0-9]+" | sort | uniq -c | sort -rn | head -15
+          echo "== last 3 status-watch failure lines (type part only)"
+          sudo journalctl -u legacy-status --since "-15min" --no-pager -o cat | grep -i 'status check failed' | tail -3 | grep -oE 'status check failed.{0,120}' | sed -E 's/[A-Z][a-z]+ [A-Z][a-z]+//g'
+          echo "== watcher errors 48h (first 60 chars, names stripped)"
+          sudo journalctl -u legacy-watcher --since "-48h" --no-pager -o cat | grep -iE 'error|failed' | cut -c1-70 | sed -E 's/[A-Z][a-z]+ [A-Z][a-z]+/<name>/g' | sort | uniq -c | sort -rn | head -8
           REMOTE
           gcloud compute ssh legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a --quiet --strict-host-key-checking=no --command "bash -s" < r.sh
+      - name: Cloud Run API errors, last 48h (counts only)
+        run: |
+          gcloud logging read 'resource.type="cloud_run_revision" AND severity>=ERROR AND timestamp>="'$(date -u -d '-48 hours' +%FT%TZ)'"' --project legacy-dynasty-25024 --limit 2000 --format='value(resource.labels.service_name,httpRequest.status,httpRequest.requestUrl)' 2>&1 | sed -E 's#https?://[^/]+##; s#\?.*##; s#/[0-9a-f-]{8,}#/<id>#g; s#/[0-9]+#/<n>#g' | sort | uniq -c | sort -rn | head -30
+          echo "== exception types"
+          gcloud logging read 'resource.type="cloud_run_revision" AND severity>=ERROR AND timestamp>="'$(date -u -d '-48 hours' +%FT%TZ)'"' --project legacy-dynasty-25024 --limit 2000 --format='value(textPayload)' 2>&1 | grep -oE '\b[A-Z][A-Za-z]+(Error|Exception)\b' | sort | uniq -c | sort -rn | head -15
