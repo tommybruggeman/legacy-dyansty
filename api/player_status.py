@@ -134,10 +134,26 @@ def roster_entries(payloads: Iterable[Mapping[str, Any]]) -> dict[str, dict[str,
     return out
 
 
+def _name_key(r: Mapping[str, Any]) -> tuple[str, str]:
+    from pipeline.nfl_data.common import normalize_name
+    return normalize_name(r.get("name")), _text(r.get("position"))
+
+
+def _roster_ids_by_name(rosters: Mapping[str, Mapping[str, Any]]) -> dict[tuple[str, str], str]:
+    """(name, position) -> roster espn id, only where one roster player has that name and position."""
+    seen: dict[tuple[str, str], list[str]] = {}
+    for e, r in rosters.items():
+        seen.setdefault(_name_key(r), []).append(e)
+    return {k: ids[0] for k, ids in seen.items() if len(ids) == 1 and k[0]}
+
+
 def merge(rosters: Mapping[str, Mapping[str, Any]], report: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Every rostered player's status: the newer of his roster entry and his injury report entry (the report on a tie)."""
     out = {e: dict(r) for e, r in rosters.items()}
+    same = _roster_ids_by_name(rosters)
     for e, r in report.items():
+        if e not in out:  # the report sometimes lists a player under its own entry id: fold it onto his roster entry
+            e = same.get(_name_key(r), e)
         mine = out.get(e)
         if mine is None or _text(r.get("date")) >= _text(mine.get("date")):
             out[e] = {**(mine or {}), **r, "name": r.get("name") or (mine or {}).get("name"), "team": (mine or {}).get("team") or r.get("team"),
@@ -353,19 +369,36 @@ def refresh(client: Any, get: Callable[[str], Any], now: datetime | None = None,
     full = [{c: {**held.get(u["sleeper_id"], {}), **u}.get(c) for c in COLUMNS} for u in updates]  # every row the same columns
     for i in range(0, len(full), 500):
         client.table("nfl_player_status").upsert(full[i:i + 500], on_conflict="sleeper_id").execute()
+    # Each step after the save runs on its own, so a failure in one never stops the copy into nfl_players (what every
+    # page reads): 2026-12 an error here skipped reconcile on every check, and the app kept week-old tags.
     if changes:
-        logged = client.table("nfl_status_changes").insert(changes).execute().data or changes
-        changes = logged
+        try:
+            logged = client.table("nfl_status_changes").insert(changes).execute().data or changes
+            changes = logged
+        except Exception as exc:
+            print(f"player status: change log failed ({where(exc)})", flush=True)
     final = {sid: (_text(r.get("status")) or HEALTHY, _text(r.get("body_part"))) for sid, r in held.items()}
     final.update({u["sleeper_id"]: (u["status"], _text(u.get("body_part"))) for u in updates if "since" in u})
-    from api import player_news
-    for sid in player_news.active(client):  # reported stepping away (headlines): Away until official news says otherwise
-        if (final.get(sid) or (HEALTHY, ""))[0] != "Retired":
-            final[sid] = ("Away", (final.get(sid) or (HEALTHY, ""))[1])
+    try:
+        from api import player_news
+        for sid in player_news.active(client):  # reported stepping away (headlines): Away until official news says otherwise
+            if (final.get(sid) or (HEALTHY, ""))[0] != "Retired":
+                final[sid] = ("Away", (final.get(sid) or (HEALTHY, ""))[1])
+    except Exception as exc:
+        print(f"player status: away flags failed ({where(exc)})", flush=True)
     fixed = reconcile(client, final)
     print(f"player status: {len(entries)} on the report, {len(ids)} matched, {len(changes)} changes, {fixed} player rows set"
           f"{' (first read)' if first else ''}", flush=True)
     return changes
+
+
+def where(exc: BaseException) -> str:
+    """'AttributeError: message @ file.py:123 in func' for the log: the type, a short message (no league data reaches
+    these: they come from our code and the database client) and the innermost line of our code that raised."""
+    import traceback
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if "site-packages" not in f.filename] or traceback.extract_tb(exc.__traceback__)
+    at = f" @ {os.path.basename(frames[-1].filename)}:{frames[-1].lineno} in {frames[-1].name}" if frames else ""
+    return f"{type(exc).__name__}: {str(exc)[:160]}{at}"
 
 
 def reconcile(client: Any, final: Mapping[str, tuple[str, str]]) -> int:

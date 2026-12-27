@@ -222,3 +222,33 @@ def test_fill_body_parts_from_tables():
     ch = [{"sleeper_id": "7", "to_status": "Questionable", "body_part": ""}, {"sleeper_id": "8", "to_status": "Out", "body_part": ""}]
     ps.fill_body_parts(db, ch)
     assert [c["body_part"] for c in ch] == ["Hip", "Knee"]
+
+
+def test_report_entry_under_its_own_id_folds_onto_the_roster_player():
+    rosters = {"4430807": {"status": "Healthy", "body_part": "", "date": "", "name": "Bijan Robinson", "position": "RB", "team": "ATL"}}
+    report = {"-2105125": {"status": "Out", "body_part": "Knee", "date": "2026-12-27T16:43Z", "name": "Bijan Robinson", "position": "RB", "team": "Atlanta Falcons"}}
+    got = ps.merge(rosters, report)
+    assert set(got) == {"4430807"} and got["4430807"]["status"] == "Out" and got["4430807"]["team"] == "ATL"
+
+
+def test_away_flag_failure_still_copies_statuses(monkeypatch):
+    monkeypatch.setattr(ps, "crosswalk", lambda: None)
+    from api import player_news
+
+    def broken(_):
+        raise AttributeError("boom")
+    monkeypatch.setattr(player_news, "active", broken)
+    db = _DB()
+    feed = {"e2": {"status": "Out", "body_part": "Knee", "date": "x", "name": "C D", "position": "RB", "team": "LAR"}}
+    monkeypatch.setattr(ps, "fetch_feed", lambda get, cache=None: ({k: dict(v) for k, v in feed.items()}, True))
+    ps.refresh(db, None, T0)
+    players = {r["sleeper_id"]: r for r in db.db["nfl_players"]}
+    assert players["12"]["injury_status"] == "Out"
+
+
+def test_where_names_the_line():
+    try:
+        None.get("x")
+    except AttributeError as exc:
+        got = ps.where(exc)
+    assert got.startswith("AttributeError:") and "test_player_status.py:" in got
