@@ -11,7 +11,7 @@ on:
       check:
         description: Which check to run
         type: choice
-        options: [odds_backtest, odds_trial, odds_grade, start_sit_grade, projection_blend, practice_test, weekly_cards, shadow_scoring, live_projection_study, espn_feed_check, final_scores_check, projection_accuracy, projection_calibration, win_odds_study, trade_backtest, trade_fit, answer_eval, fd_check, own_scores_check, projection_by_stat, weather_study, projection_trace, seed_owner_profiles, save_scoring, speed_test, speed_test_smoke, gm_repro, live_gaps, app_usage, activity_health, status_probe, practice_probe, news_probe, live_context_check, espn_league_check, news_return_check, move_check, injury_gap_check]
+        options: [odds_backtest, odds_trial, odds_grade, start_sit_grade, projection_blend, practice_test, weekly_cards, shadow_scoring, live_projection_study, espn_feed_check, final_scores_check, projection_accuracy, projection_calibration, win_odds_study, trade_backtest, trade_fit, answer_eval, fd_check, own_scores_check, projection_by_stat, weather_study, projection_trace, seed_owner_profiles, save_scoring, speed_test, speed_test_smoke, gm_repro, live_gaps, app_usage, activity_health, status_probe, practice_probe, news_probe, live_context_check, espn_league_check, news_return_check, move_check, injury_gap_check, vm_serial]
         default: odds_backtest
       minutes:
         description: speed_test - minutes to watch after kickoff (max 330); app_usage - days to look back (default 7)
@@ -22,6 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.check == 'speed_test' && 355 || 45 }}
     steps:
+      - if: inputs.check == 'vm_serial'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - if: inputs.check == 'vm_serial'
+        uses: google-github-actions/setup-gcloud@v2
+      - if: inputs.check == 'vm_serial'
+        name: VM kernel/service lines (counts and unit names only)
+        run: |
+          out=$(gcloud compute instances get-serial-port-output legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a 2>&1 || true)
+          echo "serial lines: $(echo "$out" | wc -l)"
+          echo "$out" | grep -iE "oom|killed process|out of memory|legacy-status|status_watch|Started legacy|Main process exited|memory" | sed -E 's/^.{0,0}//' | tail -60
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
