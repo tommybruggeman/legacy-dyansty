@@ -66,7 +66,12 @@ class League:
 
     def __init__(self, client: Any, league_id: str, now: datetime, seed: bool):
         from season_engine import SeasonResolver
+        from services.team_roster_state import jobs_client
 
+        # The service key can't use the signed-in owner's team-state read, so every app-roster read here (own_league.sync,
+        # held_players) went through the jobs RPC wrapper; without it they failed and fell back to Sleeper's rosters,
+        # which miss every app pickup and trade (a false "RB is empty" alert, 2026-12-27).
+        client = jobs_client(client)
         self.client, self.id, self.now, self.seed = client, league_id, now, seed
         season = SeasonResolver(client).get_active_season(league_id)
         self.season = int(season.season)
