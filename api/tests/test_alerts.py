@@ -393,3 +393,24 @@ def test_over_cap_rule_wording():
     loss = a.auto_loss(season=2026, week=12, over=3)
     assert (loss.title, loss.body) == ("You forfeited Week 12",
                                        "You were $3 over the cap when Sunday's games started, so you forfeit this matchup and can't earn a top 5 point.")
+
+
+class JobsClientTests(unittest.TestCase):
+    def test_league_reads_app_rosters_through_the_jobs_rpc(self):
+        """The service key can't use the owner-only team-state read; without the wrapper the job fell back to
+        Sleeper's rosters and called an app pickup's slot empty (2026-12-27)."""
+        from unittest import mock
+        from services.team_roster_state import JobsClient
+        seen = []
+
+        class Stop(Exception):
+            pass
+
+        def resolver(client):
+            seen.append(client)
+            raise Stop
+
+        with mock.patch("season_engine.SeasonResolver", side_effect=resolver):
+            with self.assertRaises(Stop):
+                job.League(object(), "league", datetime.now(timezone.utc), False)
+        self.assertIsInstance(seen[0], JobsClient)
