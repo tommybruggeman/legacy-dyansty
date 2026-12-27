@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ inputs.check == 'injury_gap_check' && '3.11' || '3.13' }}
       - run: pip install supabase requests pandas
       - if: inputs.check == 'start_sit_grade' || inputs.check == 'projection_blend' || inputs.check == 'live_gaps' || inputs.check == 'practice_test' || inputs.check == 'weekly_cards' || inputs.check == 'projection_accuracy' || inputs.check == 'projection_calibration' || inputs.check == 'win_odds_study' || inputs.check == 'trade_backtest' || inputs.check == 'trade_fit' || inputs.check == 'answer_eval' || inputs.check == 'own_scores_check' || inputs.check == 'projection_by_stat' || inputs.check == 'weather_study' || inputs.check == 'projection_trace' || inputs.check == 'seed_owner_profiles' || inputs.check == 'save_scoring' || inputs.check == 'gm_repro' || inputs.check == 'practice_probe' || inputs.check == 'activity_health' || inputs.check == 'live_context_check'
         run: pip install -r api/requirements.txt

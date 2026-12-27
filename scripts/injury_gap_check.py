@@ -71,6 +71,7 @@ def main() -> int:
         traceback.print_exc()
     print("writes it tried:", dict(WRITES))
     print("nfl_players statuses it tried to set:", SET)
+    print("python", sys.version.split()[0])
     return 0
 
 
