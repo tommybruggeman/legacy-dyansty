@@ -1,5 +1,6 @@
-"""Read-only: why a player's injury tag is missing. Compares ESPN's feed now, our nfl_player_status row and
-nfl_players.injury_status (what the app shows). NFL player names only. Saves nothing.
+"""Why nfl_players.injury_status (what the app shows) doesn't match our held status (nfl_player_status).
+Runs the reconcile step's reads and reports what it would change; writes only Bijan Robinson's row (the correct
+status, the same write the watcher makes) so a failing write shows its error. NFL player names only.
 
     python -m scripts.injury_gap_check
 """
@@ -7,60 +8,51 @@ from __future__ import annotations
 
 import os
 import sys
-from collections import Counter
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from api import player_status as ps  # noqa: E402
-from pipeline.nfl_data.common import fetch_json, normalize_name  # noqa: E402
+from api import player_news, player_status as ps  # noqa: E402
 
-WATCH = ["Bijan Robinson", "Saquon Barkley"]
+TRY = "9509"  # Bijan Robinson
 
 
 def main() -> int:
     from supabase import create_client
     client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
     held = {str(r["sleeper_id"]): r for r in ps._all(client, "nfl_player_status", ",".join(ps.COLUMNS), "sleeper_id")}
-    print(f"status rows: {len(held)}; latest checked_at: {max((r.get('checked_at') or '') for r in held.values())}")
-    print(f"latest since: {max((r.get('since') or '') for r in held.values())}")
-    ch = client.table("nfl_status_changes").select("changed_at").order("changed_at", desc=True).limit(3).execute().data or []
-    print("latest logged changes:", [c["changed_at"] for c in ch])
-    entries, report_ok = ps.fetch_feed(lambda url: fetch_json(url, timeout=30))
-    if entries is None:
-        print("feed down")
+    final = {sid: (ps._text(r.get("status")) or ps.HEALTHY, ps._text(r.get("body_part"))) for sid, r in held.items()}
+    try:
+        act = player_news.active(client)
+        print(f"away flags: {len(act)}")
+    except Exception:
+        traceback.print_exc()
+    want = {sid: (None if s == ps.HEALTHY else s) for sid, (s, _) in final.items()}
+    have: dict = {}
+    try:
+        start = 0
+        while True:
+            rows = (client.table("nfl_players").select("sleeper_id,injury_status").not_.is_("injury_status", "null")
+                    .order("sleeper_id").range(start, start + 999).execute().data or [])
+            have.update({str(r["sleeper_id"]): ps._text(r.get("injury_status")) or None for r in rows})
+            if len(rows) < 1000:
+                break
+            start += 1000
+    except Exception:
+        traceback.print_exc()
         return 1
-    print(f"feed: {len(entries)} players, report {'ok' if report_ok else 'DOWN'}; feed_ok={ps.feed_ok(entries, held)}")
-    known = {ps._text(r.get("espn_id")): sid for sid, r in held.items() if r.get("espn_id")}
-    ids = ps.match_ids(client, entries, known)
-    dup = Counter(ids.values())
-    print(f"matched {len(ids)}; sleeper ids hit by 2+ espn ids: {sum(1 for n in dup.values() if n > 1)}")
-    players = {str(r["sleeper_id"]): r for r in ps._all(client, "nfl_players", "sleeper_id,full_name,position,team,injury_status", "sleeper_id")}
-    by_sid: dict[str, list[str]] = {}
-    for e, s in ids.items():
-        by_sid.setdefault(s, []).append(e)
-    for name in WATCH:
-        print(f"\n== {name}")
-        for e, info in entries.items():
-            if normalize_name(info.get("name")) == normalize_name(name):
-                print(f"  espn {e}: feed {info['status']} ({info.get('body_part')}) date {info.get('date')} team {info.get('team')} -> sid {ids.get(e)}")
-        for sid, p in players.items():
-            if normalize_name(p.get("full_name")) == normalize_name(name):
-                h = held.get(sid) or {}
-                print(f"  sid {sid} ({p.get('team')}): app {p.get('injury_status')!r}; held {h.get('status')!r} pending {h.get('pending')!r} "
-                      f"espn_id {h.get('espn_id')!r} checked {h.get('checked_at')}; espn ids mapped here {by_sid.get(sid)}")
-    print("\n== feed says hurt, app shows something else (skill positions)")
-    n = 0
-    for e, info in sorted(entries.items(), key=lambda kv: kv[1].get("name") or ""):
-        if info["status"] == ps.HEALTHY:
-            continue
-        sid = ids.get(e)
-        app = ps._text((players.get(sid) or {}).get("injury_status")) if sid else None
-        if not sid or ps.label(app) != info["status"]:
-            n += 1
-            h = held.get(sid or "") or {}
-            print(f"  {info.get('name')} {info.get('position')} {info.get('team')}: feed {info['status']} | app {app!r} | held {h.get('status')!r} "
-                  f"pending {h.get('pending')!r} | sid {sid} | espn {e} | held espn {h.get('espn_id')!r}")
-    print(f"total: {n}")
+    fix = {sid: None for sid in have if want.get(sid) is None}
+    fix.update({sid: s for sid, s in want.items() if s and have.get(sid) != s})
+    print(f"held hurt: {sum(1 for v in want.values() if v)}; app non-null: {len(have)}; reconcile would change {len(fix)}")
+    print(f"app values sample: {sorted(set(map(repr, have.values())))[:15]}")
+    print(f"Bijan: want {want.get(TRY)!r} have {have.get(TRY)!r} in fix {TRY in fix}")
+    try:
+        res = client.table("nfl_players").update({"injury_status": want.get(TRY), "injury_body_part": final.get(TRY, ('', ''))[1] or None}).eq("sleeper_id", TRY).execute()
+        print(f"update ok, rows returned: {len(res.data or [])}")
+    except Exception as exc:
+        print(f"update FAILED: {type(exc).__name__}: {exc}")
+    after = client.table("nfl_players").select("injury_status,injury_body_part").eq("sleeper_id", TRY).execute().data
+    print(f"Bijan after: {after}")
     return 0
 
 
