@@ -233,11 +233,9 @@ def test_report_entry_under_its_own_id_folds_onto_the_roster_player():
 
 def test_away_flag_failure_still_copies_statuses(monkeypatch):
     monkeypatch.setattr(ps, "crosswalk", lambda: None)
-    from api import player_news
-
     def broken(_):
         raise AttributeError("boom")
-    monkeypatch.setattr(player_news, "active", broken)
+    monkeypatch.setattr(ps, "away_flags", broken)
     db = _DB()
     feed = {"e2": {"status": "Out", "body_part": "Knee", "date": "x", "name": "C D", "position": "RB", "team": "LAR"}}
     monkeypatch.setattr(ps, "fetch_feed", lambda get, cache=None: ({k: dict(v) for k, v in feed.items()}, True))

@@ -380,8 +380,7 @@ def refresh(client: Any, get: Callable[[str], Any], now: datetime | None = None,
     final = {sid: (_text(r.get("status")) or HEALTHY, _text(r.get("body_part"))) for sid, r in held.items()}
     final.update({u["sleeper_id"]: (u["status"], _text(u.get("body_part"))) for u in updates if "since" in u})
     try:
-        from api import player_news
-        for sid in player_news.active(client):  # reported stepping away (headlines): Away until official news says otherwise
+        for sid in away_flags(client):  # reported stepping away (headlines): Away until official news says otherwise
             if (final.get(sid) or (HEALTHY, ""))[0] != "Retired":
                 final[sid] = ("Away", (final.get(sid) or (HEALTHY, ""))[1])
     except Exception as exc:
@@ -390,6 +389,14 @@ def refresh(client: Any, get: Callable[[str], Any], now: datetime | None = None,
     print(f"player status: {len(entries)} on the report, {len(ids)} matched, {len(changes)} changes, {fixed} player rows set"
           f"{' (first read)' if first else ''}", flush=True)
     return changes
+
+
+def away_flags(client: Any) -> set[str]:
+    """Players api.player_news has flagged as stepping away (active flags). Read straight from the table: on the
+    watcher VM `api.player_news` came back without its functions (2026-12-27, cause unknown), which stopped every
+    status copy for days."""
+    rows = client.table("nfl_player_flags").select("sleeper_id").is_("cleared_at", "null").execute().data or []
+    return {str(r["sleeper_id"]) for r in rows}
 
 
 def where(exc: BaseException) -> str:
