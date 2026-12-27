@@ -61,7 +61,8 @@ class Client:
 
 def main() -> int:
     from supabase import create_client
-    client = Client(create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"]))
+    real = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+    client = real if os.environ.get("APPLY") == "1" else Client(real)
     t = time.monotonic()
     try:
         changes = ps.refresh(client, lambda url: fetch_json(url, timeout=20))
