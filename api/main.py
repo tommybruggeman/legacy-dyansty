@@ -106,8 +106,10 @@ def public_page(name: str) -> Response:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    # own_league_failures: leagues whose own matchups/rosters rebuild failed in the last 15 minutes on this instance
+    # (their pages show the last good copy or nothing, never Sleeper's). A count only: this endpoint is public.
+    return {"status": "ok", "own_league_failures": len(own_league.recent_failures())}
 
 
 @app.get("/app/version")

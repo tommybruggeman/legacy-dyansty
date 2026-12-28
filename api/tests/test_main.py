@@ -51,7 +51,7 @@ def teardown_function():
 
 
 def test_health():
-    assert TestClient(main.app).get("/health").json() == {"status": "ok"}
+    assert TestClient(main.app).get("/health").json() == {"status": "ok", "own_league_failures": 0}
 
 
 def test_requires_sign_in():
