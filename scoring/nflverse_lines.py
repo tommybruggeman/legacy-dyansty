@@ -138,7 +138,8 @@ def team_code(code: str) -> str:
 def def_lines(team_rows: Iterable[Mapping[str, Any]], week: int, points_allowed: Mapping[str, float],
               season_type: str = "REG") -> dict[str, dict[str, Any]]:
     """Team defense lines for one week, keyed by our team id: the defense's own stats from nflverse's team stats,
-    points allowed from the final scores (points_allowed: our team id -> the opponent's score), and yards allowed
+    points allowed from the final scores (points_allowed: our team id -> the opponent's score, less the opponent
+    defense's own touchdowns), and yards allowed
     from the opponent's offense (passing yards net of sacks plus rushing yards)."""
     rows = [r for r in team_rows if str(r.get("season_type") or "REG") == season_type and int(_num(r.get("week"))) == week]
     by_team = {team_code(str(r.get("team") or "")): r for r in rows}
@@ -159,7 +160,11 @@ def def_lines(team_rows: Iterable[Mapping[str, Any]], week: int, points_allowed:
         if opp is not None:
             stats["yds_allow"] = _num(opp.get("passing_yards")) - _num(opp.get("sack_yards_lost")) + _num(opp.get("rushing_yards"))
         if team in points_allowed:
-            stats["pts_allow"] = float(points_allowed[team])
+            # Points allowed counts only what the defense gave up: a pick-six or fumble-return TD scored by the other
+            # team's defense comes off (6 each, the extra point stays), the way Sleeper and most hosts score it.
+            # Return TDs on special teams stay in (checked against Sleeper, 2026 weeks 10, 14, 15).
+            given_away = (_num(opp.get("def_tds")) + _num(opp.get("fumble_recovery_tds"))) if opp is not None else 0
+            stats["pts_allow"] = max(0.0, float(points_allowed[team]) - 6 * given_away)
         stats["gp"] = 1
         out[team] = {"stats": stats, "pos": "DEF"}
     return out
