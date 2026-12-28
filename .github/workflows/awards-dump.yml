@@ -30,6 +30,9 @@ jobs:
           openssl pkeyutl -encrypt -pubin -inkey scripts/awards_tmp/pub.pem -pkeyopt rsa_padding_mode:oaep -in key.bin -out key.enc
           rm -f key.bin awards-dump.json.tmp.gz
           ls -l data.enc key.enc
+          # artifacts can't be fetched from the reader's network; print the ciphertext instead (unreadable without the private key)
+          echo "KEYENC $(base64 -w0 key.enc)"
+          base64 -w0 data.enc | fold -w 60000 | sed 's/^/DATAENC /'
       - uses: actions/upload-artifact@v4
         with:
           name: awards-encrypted

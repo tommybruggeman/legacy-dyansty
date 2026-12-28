@@ -58,7 +58,7 @@ pl = []
 try:
     pl_ids = sorted(pids)
     for i in range(0, len(pl_ids), 300):
-        pl += rows("sleeper_players", "sleeper_id,full_name,position,team,years_exp,age", sleeper_id=pl_ids[i:i + 300])
+        pl += rows("nfl_players", "sleeper_id,full_name,position,team,years_exp,age", sleeper_id=pl_ids[i:i + 300])
     print(f"sleeper_players: {len(pl)}")
 except Exception as e:
     print(f"sleeper_players: FAILED {type(e).__name__}")
