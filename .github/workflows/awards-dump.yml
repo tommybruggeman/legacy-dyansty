@@ -1,0 +1,39 @@
+name: Awards data pull (temporary, read-only)
+
+# Temporary branch-only job: reads the tables the season awards need and uploads them ENCRYPTED
+# (only the holder of the private key can read the artifact). Logs print table names and row counts only.
+on:
+  push:
+    branches: [claude/awards-dump]
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install -r api/requirements.txt
+      - name: Read tables
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python scripts/awards_tmp/dump.py
+      - name: Encrypt
+        run: |
+          gzip -9 awards-dump.json.tmp
+          openssl rand -out key.bin 32
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in awards-dump.json.tmp.gz -out data.enc -pass file:key.bin
+          openssl pkeyutl -encrypt -pubin -inkey scripts/awards_tmp/pub.pem -pkeyopt rsa_padding_mode:oaep -in key.bin -out key.enc
+          rm -f key.bin awards-dump.json.tmp.gz
+          ls -l data.enc key.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awards-encrypted
+          path: |
+            data.enc
+            key.enc
+          retention-days: 1
