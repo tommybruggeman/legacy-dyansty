@@ -433,7 +433,7 @@ def waiver_tool(client: Any, state: Callable[[], Mapping[str, Any]], team_id: st
 
     return ToolSpec(
         "propose_waiver_move",
-        "Put a card under your answer for a FAAB bid, a $1 free-agent add (Sundays after the 3 AM run) or a drop; it happens only when the "
+        "Put a card under your answer for a FAAB bid, a $1 free-agent add (Sunday after the 3 AM run and all of Monday) or a drop; it happens only when the "
         "owner taps Confirm (you can't do it). Use it when the owner asks you to make the move or says yes to one you suggested. For bid/add "
         "the player is a free agent (name or player id from search_players); drop is someone on this owner's roster (needed when the roster is full).",
         {"type": "object", "properties": {
