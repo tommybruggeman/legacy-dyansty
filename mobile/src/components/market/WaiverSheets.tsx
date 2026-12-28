@@ -66,7 +66,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 're
   );
 }
 
-// ---- Bid (or Sunday Add $1) ---------------------------------------------------------------------------------------
+// ---- Bid (or Sun/Mon Add $1) --------------------------------------------------------------------------------------
 
 export function BidSheet({ player, onClose, onDone }: { player: SheetPlayer | null; onClose: () => void; onDone?: () => void }) {
   return (
@@ -147,7 +147,7 @@ export function BidForm({ player, onDone }: { player: SheetPlayer; onDone: () =>
       {data.locked ? <Text style={styles.warn}>His game has already started, so he can't be added this week.</Text> : null}
 
       {sunday ? (
-        <Text style={[ui.sub, styles.center, styles.gap]}>Sunday free agency: he signs right away for $1 this season.</Text>
+        <Text style={[ui.sub, styles.center, styles.gap]}>Free agency is open: he signs right away for $1 this season.</Text>
       ) : (
         <>
           <View style={styles.amountRow}>

@@ -12,6 +12,10 @@ def test_next_run_and_free_agency_window():
     sun = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)  # Sunday 7 AM ET
     assert waivers.free_agency_open(sun) and not waivers.free_agency_open(fri)
     assert waivers.run_label(waivers.next_run(sun)) == "Wednesday 3 AM"
+    early_sun = datetime(2026, 12, 20, 7, 0, tzinfo=timezone.utc)  # Sunday 2 AM ET, before the run
+    mon = datetime(2026, 12, 22, 4, 30, tzinfo=timezone.utc)  # Monday 11:30 PM ET
+    tue = datetime(2026, 12, 22, 5, 30, tzinfo=timezone.utc)  # Tuesday 12:30 AM ET
+    assert not waivers.free_agency_open(early_sun) and waivers.free_agency_open(mon) and not waivers.free_agency_open(tue)
 
 
 def test_dead_cap_rules():
