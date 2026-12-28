@@ -22,6 +22,10 @@ fi
 if [ ! -d "$APP/.git" ]; then
   git clone --depth 1 "$REPO" "$APP"
 fi
+# Self-heal the checkout on every boot: put every tracked file back to main. A pull cut off on this 1 GB machine
+# (2026-12-20) left api/player_news.py as an empty file; every status copy then failed for a week, and later pulls
+# touching that file would have failed too. Nothing on the VM is edited by hand, so nothing local is lost.
+git -C "$APP" fetch --depth 1 --quiet origin main && git -C "$APP" reset --hard --quiet FETCH_HEAD || echo "checkout self-heal skipped"
 python3 -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install --quiet --upgrade supabase requests pandas
 # The alert job uses the app's server code (api/), which needs the website's packages plus HTTP/2 + JWT for Apple.
