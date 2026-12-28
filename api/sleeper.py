@@ -18,6 +18,10 @@ DEFAULT_TTL = 300
 _cache: dict[str, tuple[float, Any]] = {}
 # Weeks the app runs itself (api/own_league.py) answer matchups/bracket reads from here instead of Sleeper.
 _overrides: dict[str, Any] = {}
+# Leagues that run in the app: league url prefix -> (first app week, current week). Until api/own_league.py has put the app's
+# copy in place, these paths answer None instead of Sleeper's copy (Sleeper's rosters miss app moves, its playoff
+# weeks pair the wrong teams), so a failed rebuild shows up as missing data and a log line, never as Sleeper's data.
+_claims: dict[str, tuple[int, int]] = {}
 
 
 def _fetch(url: str) -> Any:
@@ -33,7 +37,35 @@ def get(path: str, ttl: int = DEFAULT_TTL) -> Any:
     url = f"{BASE}/{path.lstrip('/')}"
     if url in _overrides:
         return _overrides[url]
+    if claimed(path):
+        return None
     return raw(path, ttl)
+
+
+def claim(prefix: str, own_from: int, through: int) -> None:
+    """Mark a league (e.g. "league/123/") as run in the app from week `own_from`: its rosters, brackets and the
+    matchups of weeks own_from..through (the weeks the app builds) are answered only from the app's overrides."""
+    _claims[f"{BASE}/{prefix.lstrip('/')}"] = (int(own_from), int(through))
+
+
+def unclaim(prefix: str) -> None:
+    _claims.pop(f"{BASE}/{prefix.lstrip('/')}", None)
+
+
+def claimed(path: str) -> bool:
+    url = f"{BASE}/{path.lstrip('/')}"
+    for start, (own_from, through) in _claims.items():
+        if not url.startswith(start):
+            continue
+        rest = url[len(start):].strip("/")
+        if rest in ("rosters", "winners_bracket", "losers_bracket"):
+            return True
+        if rest.startswith("matchups/"):
+            try:
+                return own_from <= int(rest.split("/")[1]) <= through
+            except (IndexError, ValueError):
+                return False
+    return False
 
 
 def raw(path: str, ttl: int = DEFAULT_TTL) -> Any:
