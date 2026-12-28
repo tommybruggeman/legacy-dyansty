@@ -26,7 +26,16 @@ fi
 # (2026-12-20) left api/player_news.py as an empty file; every status copy then failed for a week, and later pulls
 # touching that file would have failed too. Nothing on the VM is edited by hand, so nothing local is lost.
 echo "boot: checkout"
-timeout 180 git -C "$APP" fetch --depth 1 --quiet origin main && git -C "$APP" reset --hard --quiet FETCH_HEAD || echo "boot: checkout self-heal skipped"
+heal() { timeout 180 git -C "$APP" fetch --depth 1 --quiet origin main && git -C "$APP" reset --hard --quiet FETCH_HEAD; }
+# A fetch cut off mid-write (the VM reset on 2026-12-28 17:40 UTC) leaves an empty object file that breaks every later
+# fetch ("loose object ... is corrupt"): clear empty objects and try again, and as a last resort clone fresh.
+heal || { echo "boot: clearing empty git objects"; find "$APP/.git/objects" -type f -empty -delete; heal; } || {
+  echo "boot: re-cloning the checkout"
+  rm -rf "$APP.fresh" && git clone --depth 1 --quiet "$REPO" "$APP.fresh" \
+    && rm -rf "$APP.fresh/.venv" && { [ ! -d "$APP/.venv" ] || mv "$APP/.venv" "$APP.fresh/.venv"; } \
+    && rm -rf "$APP.old" && mv "$APP" "$APP.old" && mv "$APP.fresh" "$APP" && rm -rf "$APP.old"
+} || echo "boot: checkout self-heal skipped"
+echo "boot: checkout at $(git -C "$APP" rev-parse --short HEAD 2>/dev/null)"
 echo "boot: packages"
 python3 -m venv "$APP/.venv"
 # Time-boxed (2026-12-28: a boot sat over an hour around here with no output, so the services were never restarted
@@ -60,7 +69,7 @@ Environment=LIVE_ACTIVITY=1 LIVE_FLAG=/run/legacy-live-games
 WorkingDirectory=$APP
 # Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
 # branches" from 2026-12-27, so new code stopped reaching the VM.
-ExecStartPre=-/bin/sh -c '/usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=$APP/.venv/bin/python scripts/live_watcher.py
 Restart=always
 RestartSec=30
@@ -111,7 +120,7 @@ EnvironmentFile=/etc/legacy-alerts.env
 WorkingDirectory=$APP
 # Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
 # branches" from 2026-12-27, so new code stopped reaching the VM.
-ExecStartPre=-/bin/sh -c '/usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=$APP/.venv/bin/python scripts/push_alerts.py
 TimeoutStartSec=240
 MemoryMax=600M
@@ -150,7 +159,7 @@ Environment=INTERVAL=60
 WorkingDirectory=$APP
 # Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
 # branches" from 2026-12-27, so new code stopped reaching the VM.
-ExecStartPre=-/bin/sh -c '/usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=$APP/.venv/bin/python scripts/status_watch.py
 Restart=always
 RestartSec=30
@@ -183,7 +192,7 @@ EnvironmentFile=/etc/legacy-sync.env
 WorkingDirectory=$APP
 # Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
 # branches" from 2026-12-27, so new code stopped reaching the VM.
-ExecStartPre=-/bin/sh -c '/usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=/usr/bin/flock -n /run/legacy-sleeper-sync.lock $APP/.venv/bin/python scripts/run_sleeper_sync.py
 ExecStartPost=-$APP/.venv/bin/python scripts/notify_trades.py
 TimeoutStartSec=600
@@ -220,7 +229,7 @@ Environment=NFL_PRACTICE_STATE=/var/lib/legacy-practice.state
 WorkingDirectory=$APP
 # Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
 # branches" from 2026-12-27, so new code stopped reaching the VM.
-ExecStartPre=-/bin/sh -c '/usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 # Sits out while 2+ NFL games are live (the stats watcher keeps the count in /run/legacy-live-games): no practice news
 # comes mid-game, and this job's memory pushed the live watchers into swap on Sundays. Thursday night (1 game) still runs.
 # (A stale count from a stopped watcher is ignored after 5 minutes. \$\$ is a plain \$ to systemd.)
