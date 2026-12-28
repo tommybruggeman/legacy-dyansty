@@ -309,7 +309,8 @@ const styles = StyleSheet.create({
   cGrpWin: { color: colors.gold, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.8 },
   cGrpLose: { color: colors.muted, opacity: 0.7, fontSize: 10 },
   sb: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 9, paddingHorizontal: 2, borderTopWidth: 1, borderTopColor: colors.card },
-  mineRow: { backgroundColor: 'rgba(200,155,74,0.08)', borderWidth: 1, borderColor: colors.gold, borderRadius: 12, paddingHorizontal: 8, marginVertical: 4 },
+  // borderTopColor too: sb's divider color would otherwise hide the top edge of the gold ring.
+  mineRow: { backgroundColor: 'rgba(200,155,74,0.08)', borderWidth: 1, borderColor: colors.gold, borderTopColor: colors.gold, borderStyle: 'solid', borderRadius: 12, paddingHorizontal: 8, marginVertical: 4 },
   byeRow: { borderStyle: 'dashed', borderTopColor: '#2B3A2F' },
   sbSide: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
   sbRight: { justifyContent: 'flex-end' },
