@@ -33,7 +33,7 @@ jobs:
         run: |
           out=$(gcloud compute instances get-serial-port-output legacy-live-watcher --project legacy-dynasty-25024 --zone us-central1-a 2>&1 || true)
           echo "serial lines: $(echo "$out" | wc -l)"
-          echo "$out" | grep -v streamlit | grep -iE "player status|status check|oom-kill|killed process|out of memory|self-heal|fatal|startup-script|metadata_script|exit status" | grep -v "status check failed" | cut -c1-260 | tail -60
+          echo "$out" | grep -v streamlit | grep -iE "player status|status check|oom-kill|killed process|out of memory|self-heal|fatal|startup-script|metadata_script|exit status|live watcher|boot:" | grep -v "status check failed" | cut -c1-260 | tail -60
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
