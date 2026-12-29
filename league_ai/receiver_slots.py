@@ -1,4 +1,4 @@
-"""WR1 / WR2 / WR3 splits: how each defense does against each receiver slot, and how a receiver did by matchup. No model call.
+"""Slot splits (WR1/WR2/WR3, RB1/RB2, TE1, QB1): how each defense does against each receiver slot, and how a receiver did by matchup. No model call.
 
 A defense's plain "points allowed to WRs" mixes a team's top target with its third option. This splits it by slot:
 
@@ -31,27 +31,87 @@ def _team(v: Any) -> str:
     return str(v or "").upper().strip()
 
 
-def assign_slots(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """WR rows of one season with 'slot' (WR1/WR2/WR3/WR4+) and 'season_tpg' added. Rows need gsis_id, week, team, opponent, targets."""
-    wr = [dict(r) for r in rows if str(r.get("position") or "").upper() == "WR" and r.get("team") and r.get("opponent") and r.get("week") is not None and r.get("gsis_id")]
-    totals: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0.0])   # (team, gsis) -> [targets, games]
-    for r in wr:
+# Slots graded per position, and the volume that orders an offense's players into them.
+POSITION_SLOTS = {"QB": ("QB1",), "RB": ("RB1", "RB2"), "WR": SLOTS, "TE": ("TE1", "TE2")}
+GAME_VOLUME_POSITIONS = {"QB", "RB"}
+
+
+def _volume(r: Mapping[str, Any], pos: str) -> float:
+    if pos == "QB":
+        return _f(r.get("attempts")) + _f(r.get("carries"))
+    if pos == "RB":
+        return _f(r.get("carries")) + _f(r.get("targets"))
+    return _f(r.get("targets"))
+
+
+def assign_slots(rows: Iterable[Mapping[str, Any]], position: str = "WR") -> list[dict[str, Any]]:
+    """One position's rows of one season with 'slot' (e.g. WR1/WR2/WR3/WR4+, RB1/RB2/RB3+) and 'season_tpg' added.
+
+    In each game, RBs and QBs are ordered by that game's volume (carries + targets, dropbacks + runs): RB1 is the lead
+    back that day. WRs and TEs are ordered by season targets per game with that team (their usual role). Rows need gsis_id, week, team, opponent and the volume columns.
+    """
+    pos = position.upper()
+    slots = POSITION_SLOTS[pos]
+    plays = [dict(r) for r in rows if str(r.get("position") or "").upper() == pos and r.get("team") and r.get("opponent") and r.get("week") is not None and r.get("gsis_id")]
+    totals: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0.0])   # (team, gsis) -> [volume, games]
+    for r in plays:
         t = totals[(_team(r["team"]), str(r["gsis_id"]))]
-        t[0] += _f(r.get("targets"))
+        t[0] += _volume(r, pos)
         t[1] += 1
     games: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
-    for r in wr:
+    for r in plays:
         tg, n = totals[(_team(r["team"]), str(r["gsis_id"]))]
         r["season_tpg"] = round(tg / n, 2) if n else 0.0
         games[(_team(r["team"]), int(r["week"]))].append(r)
     for group in games.values():
-        group.sort(key=lambda r: (-r["season_tpg"], -_f(r.get("targets")), str(r["gsis_id"])))
+        if pos in GAME_VOLUME_POSITIONS:   # the lead back/passer that day, even in a committee or a backup's start
+            group.sort(key=lambda r: (-_volume(r, pos), -r["season_tpg"], str(r["gsis_id"])))
+        else:                              # receivers by their usual role, so one quiet game doesn't flip WR1/WR2
+            group.sort(key=lambda r: (-r["season_tpg"], -_volume(r, pos), str(r["gsis_id"])))
         for i, r in enumerate(group):
-            r["slot"] = SLOTS[i] if i < len(SLOTS) else "WR4+"
-    return wr
+            r["slot"] = slots[i] if i < len(slots) else f"{pos}{len(slots) + 1}+"
+    return plays
 
 
-def defense_vs_slots(slotted: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+def defense_game_log(rows: Iterable[Mapping[str, Any]], defense: str, positions: Iterable[str] = ("QB", "RB", "WR", "TE"), last_n: int = 5) -> dict[str, Any]:
+    """A defense's game-by-game log by position and slot: who it faced each week and what they scored,
+    with season and last-N-games averages and the league rank (1 = toughest) per slot."""
+    rows = list(rows)
+    d = _team(defense)
+    out: dict[str, Any] = {}
+    for pos in positions:
+        pos = pos.upper()
+        if pos not in POSITION_SLOTS:
+            continue
+        slotted = assign_slots(rows, pos)
+        dvs = defense_vs_slots(slotted, POSITION_SLOTS[pos])
+        faced = sorted((r for r in slotted if _team(r["opponent"]) == d), key=lambda r: int(r["week"]))
+        weeks = sorted({int(r["week"]) for r in faced})
+        if not weeks:
+            continue
+        recent = set(weeks[-last_n:]) if last_n else set(weeks)
+        slots_out: dict[str, Any] = {}
+        for slot in POSITION_SLOTS[pos]:
+            games = []
+            for wk in weeks:
+                hit = [r for r in faced if int(r["week"]) == wk and r.get("slot") == slot]
+                r = hit[0] if hit else None
+                games.append({"week": wk, "offense": _team(r["team"]) if r else None, "player": (r.get("player_name") if r else None),
+                              "ppr": round(_f(r.get("fantasy_points_ppr")), 1) if r else 0.0,
+                              **({"carries": int(_f(r.get("carries")))} if r and pos in ("RB", "QB") else {}),
+                              **({"targets": int(_f(r.get("targets")))} if r and pos != "QB" else {})})
+            season_avg = sum(g["ppr"] for g in games) / len(games)
+            last = [g for g in games if g["week"] in recent]
+            v = dvs.get((d, slot)) or {}
+            slots_out[slot] = {"season_ppr_pg": round(season_avg, 1), f"last_{len(last)}_ppr_pg": round(sum(g["ppr"] for g in last) / len(last), 1),
+                               "rank_toughest_first": f"{v.get('rank_toughest_first')} of {v.get('teams')}" if v else None,
+                               "vs_league_avg": v.get("vs_league_avg"), "games": games}
+        total = [sum(_f(r.get("fantasy_points_ppr")) for r in faced if int(r["week"]) == wk) for wk in weeks]
+        out[pos] = {"all_players_ppr_pg": round(sum(total) / len(total), 1), **slots_out}
+    return out
+
+
+def defense_vs_slots(slotted: Iterable[Mapping[str, Any]], slots: tuple[str, ...] = SLOTS) -> dict[tuple[str, str], dict[str, Any]]:
     """(defense, slot) -> PPR per game allowed to that slot, targets per game, rank (1 = toughest) and games."""
     pts: dict[tuple[str, str], float] = defaultdict(float)
     tgts: dict[tuple[str, str], float] = defaultdict(float)
@@ -59,11 +119,11 @@ def defense_vs_slots(slotted: Iterable[Mapping[str, Any]]) -> dict[tuple[str, st
     for r in slotted:
         d = _team(r.get("opponent"))
         weeks[d].add(int(r["week"]))
-        if r.get("slot") in SLOTS:
+        if r.get("slot") in slots:
             pts[(d, r["slot"])] += _f(r.get("fantasy_points_ppr"))
             tgts[(d, r["slot"])] += _f(r.get("targets"))
     out: dict[tuple[str, str], dict[str, Any]] = {}
-    for slot in SLOTS:
+    for slot in slots:
         ppg = {d: pts[(d, slot)] / len(w) for d, w in weeks.items() if w}
         if not ppg:
             continue

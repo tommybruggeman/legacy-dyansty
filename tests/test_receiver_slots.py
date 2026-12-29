@@ -68,3 +68,18 @@ def test_tool_by_name_and_defense(monkeypatch):
     assert [d["defense"] for d in out["defenses"]] == ["BAL"] and "WR2" in out["defenses"][0]
     out = nfl.tool_get_wr_slot_matchups(Data())
     assert len(out["defenses"]) == 3
+
+
+def test_rb_slots_and_defense_game_log():
+    def rb(g, team, opp, wk, car, tg, pts, name):
+        return {"gsis_id": g, "player_name": name, "position": "RB", "team": team, "opponent": opp, "week": wk, "carries": car, "targets": tg, "fantasy_points_ppr": pts}
+    rows = [rb("H", "NO", "CAR", 1, 18, 4, 22, "Hal"), rb("L", "NO", "CAR", 1, 5, 1, 4, "Lou"),
+            rb("H", "NO", "TB", 2, 18, 4, 10, "Hal"), rb("L", "NO", "TB", 2, 5, 1, 2, "Lou"),
+            rb("L", "NO", "CAR", 3, 15, 2, 16, "Lou"),       # Hal out: Lou is that game's RB1
+            rb("Z", "ATL", "CAR", 4, 20, 3, 8, "Zed")]
+    log = rs.defense_game_log(rows, "car", ["RB"], last_n=2)
+    rb1 = log["RB"]["RB1"]
+    assert [g["player"] for g in rb1["games"]] == ["Hal", "Lou", "Zed"]
+    assert rb1["season_ppr_pg"] == 15.3 and rb1["last_2_ppr_pg"] == 12.0
+    assert log["RB"]["RB2"]["games"][1]["ppr"] == 0.0 and log["RB"]["RB2"]["games"][1]["player"] is None
+    assert "WR" not in log
