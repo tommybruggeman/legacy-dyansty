@@ -14,7 +14,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 from league_ai import injury_outlook as io
 from league_ai import news_timeline
-from league_ai.receiver_slots import SLOTS, assign_slots, defense_table, defense_vs_slots, receiver_split, tier
+from league_ai.receiver_slots import SLOTS, assign_slots, defense_game_log, defense_table, defense_vs_slots, receiver_split, tier
 from league_ai.nfl_data import _cached, add_weather, bye_weeks, current_week_from_games, defense_vs_position, matchup_label, matchup_note, season_games, season_stat_rows, team_code, total_multiplier, week_matchups, weather_text
 from league_ai.team_context import schedule_outlook, team_context
 from league_ai.tools import ToolRegistry, ToolSpec
@@ -1333,6 +1333,23 @@ def tool_get_wr_slot_matchups(data: NflData, name: str | None = None, defense: s
     return out
 
 
+def tool_get_defense_game_log(data: NflData, defense: str, positions: list[str] | None = None, last_n: int = 5, season: int | None = None) -> dict[str, Any]:
+    """One defense's game-by-game log of who it faced at each position slot (QB1, RB1/RB2, WR1-3, TE1/TE2) and what they scored."""
+    season = int(season or data.schedule_season() or 0)
+    if not season:
+        return {"error": "No NFL season loaded."}
+    d = team_code(defense)
+    wanted = [str(p).upper() for p in (positions or ["QB", "RB", "WR", "TE"])]
+    log = defense_game_log(season_stat_rows(data.client, season), d, wanted, max(1, min(int(last_n or 5), 17)))
+    if not log:
+        return {"error": f"No {season} games on file for defense '{defense}'."}
+    return {"defense": d, "season": season, **log, "how_to_read": (
+        "Slots are per game: RB1/QB1 is the back/passer with the most volume in that game (carries + targets, dropbacks); WR/TE slots follow season "
+        "targets per game with that team, so when a starter sits, his replacement is that game's WR1. ppr is generic full-PPR from nflverse (not this league's scoring); "
+        "a 0.0 with no player means that offense had no second back/third receiver that day. rank_toughest_first 1 = fewest points allowed to that slot. "
+        "last_N is that defense's most recent N games.")}
+
+
 def build_registry(client: Any, *, league_state: Mapping[str, Any], salary_cap: Any = 225, dead_cap_pct: float = 50.0, extra: Iterable[ToolSpec] = (),
                    week_projection: Callable[[list[Mapping[str, Any]]], dict[str, float]] | None = None) -> ToolRegistry:
     data = NflData(client, league_state=league_state, salary_cap=salary_cap, dead_cap_pct=dead_cap_pct)
@@ -1432,6 +1449,16 @@ def build_registry(client: Any, *, league_state: Mapping[str, Any], salary_cap: 
         {"type": "object", "properties": {"name": {"type": "string", "description": "a WR"}, "defense": {"type": "string", "description": "NFL team code, e.g. BAL"},
                                           "season": {"type": "integer", "description": "default this season"}}},
         lambda name=None, defense=None, season=None: tool_get_wr_slot_matchups(data, name, defense, season),
+    ))
+    reg.register(ToolSpec(
+        "get_defense_game_log",
+        "One NFL defense's game-by-game log by position slot this season: each week, who it faced as QB1, RB1/RB2, WR1/WR2/WR3 and TE1/TE2 and what they scored, "
+        "with season and last-N-games averages per slot and the league rank vs that slot. Use for 'how have RB1s done against CAR', 'what has this defense allowed lately' and trend questions about a defense.",
+        {"type": "object", "properties": {"defense": {"type": "string", "description": "NFL team code, e.g. CAR"},
+                                          "positions": {"type": "array", "items": {"type": "string"}, "description": "QB/RB/WR/TE (default all)"},
+                                          "last_n": {"type": "integer", "description": "recent games to average (default 5)"},
+                                          "season": {"type": "integer", "description": "default this season"}}, "required": ["defense"]},
+        lambda defense, positions=None, last_n=5, season=None: tool_get_defense_game_log(data, defense, positions, last_n, season),
     ))
     for spec in extra:
         reg.register(spec)
