@@ -80,7 +80,46 @@ if not h["seasons"]:
     st.info("History fills in once the first week is final.")
     st.stop()
 
-tabs = st.tabs(["Champions", "All-time", "Seasons", "Rivals", "Records", "Moves"])
+awards = h.get("awards") or []
+tabs = st.tabs((["Awards"] if awards else []) + ["Champions", "All-time", "Seasons", "Rivals", "Records", "Moves"])
+if awards:
+    tabs, award_tab = tabs[1:], tabs[0]
+    with award_tab:  # same awards as the app's History > Awards (api/season_awards.py)
+        pick = st.radio("Season", [a["season"] for a in awards], horizontal=True, key="award_year", label_visibility="collapsed")
+        a = next(x for x in awards if x["season"] == pick)
+        m = a.get("moy")
+        if m:
+            parts = "".join(f"<span style='display:inline-block;width:31%;margin:3px 1%;padding:6px 0;border-radius:10px;background:#0E201A'>"
+                            f"<span class='ld-lab' style='color:#C8BEAD'>{e(k)}</span><br><b style='font-size:16px'>{e(g)}</b></span>" for k, g in m["parts"])
+            st.markdown(f"<div class='ld-banner'><div class='ld-year'>{pick} MANAGER OF THE YEAR</div><div style='font-size:36px'>👔</div>"
+                        f"<div class='ld-champ'>{e(m['name'])}</div><div class='ld-sub'>{e(m['team'])}</div>"
+                        f"<div style='display:inline-block;margin-top:8px;padding:3px 14px;border-radius:10px;background:#C89B4A;color:#061311;font-size:22px;font-weight:900'>{e(m['grade'])}</div>"
+                        f"<div style='margin-top:10px'>{parts}</div><div style='color:#C89B4A;font-weight:800;margin-top:8px'>{e(m['score'])}</div></div>",
+                        unsafe_allow_html=True)
+            with st.expander("Every manager's grades"):
+                st.dataframe([{"#": i + 1, "Manager": r["name"], "Pts": r["pts"], **dict(zip(a["columns"], r["parts"])), "Overall": r["grade"]}
+                              for i, r in enumerate(a["managers"])], hide_index=True, use_container_width=True)
+                st.caption("Auction, lineups, finish, trades, waivers and rookies. Fixed scale, not a curve.")
+        for g in a["groups"]:
+            st.markdown(f"#### {e(g['title'].title())}")
+            for x in g["awards"]:
+                w = x["win"]
+                sub = " · ".join(v for v in (w.get("team"), w.get("detail")) if v)
+                tag = f" <span class='ld-lab' style='border:1px solid #C89B4A;border-radius:6px;padding:0 5px'>{e(w['tag'])}</span>" if w.get("tag") else ""
+                extra = ""
+                if x.get("runner"):
+                    r = x["runner"]
+                    extra = f"<div class='ld-sub' style='margin-top:6px'>Runner-up: {e(r['name'])} ({e(r.get('detail') or '')}) {e(r['value'])}</div>"
+                if x.get("pieces"):
+                    extra = "<div class='ld-sub' style='margin-top:6px'>" + " | ".join(f"<b>{e(p['owner'])}</b> gets {e(', '.join(p['gets']))}" for p in x["pieces"]) + "</div>"
+                st.markdown(f"<div class='ld-rec'><div><div class='ld-lab'>{x['icon']} {e(x['label'])}</div><div style='font-weight:800;font-size:16px'>{e(w['name'])}{tag}</div>"
+                            f"<div class='ld-sub'>{e(sub)}</div>{extra}</div><b>{e(w['value'])}</b></div>", unsafe_allow_html=True)
+                if x.get("sheet") == "contracts" and x["key"] == "worst":
+                    best, worst = st.columns(2)
+                    for col, key, title in ((best, "best", "Best 5"), (worst, "worst", "Worst 5")):
+                        col.markdown(f"**{title}**")
+                        col.dataframe([{"Player": c["name"], "Who": c["who"], "Salary": c["salary"], "Pts": c["pts"], "": c["value"]}
+                                       for c in a["contracts"][key]], hide_index=True, use_container_width=True)
 
 with tabs[0]:
     for c in h["champions"]:

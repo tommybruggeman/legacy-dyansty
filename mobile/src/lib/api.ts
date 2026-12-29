@@ -1130,4 +1130,19 @@ export type LeagueHistory = {
   owners: Record<string, { team_name: string | null; team_abbr: string | null }>;
   champions: HistoryChampion[]; alltime: HistoryOwner[]; tables: Record<string, HistoryTableRow[]>;
   h2h: Record<string, Record<string, HistoryPair>>; records: HistoryRecord[]; rings?: HistoryRing[]; trades: HistoryTrade[]; drafts: Record<string, HistoryPick[]>;
+  awards?: SeasonAwards[];
+};
+// History > Awards (api/season_awards.py): one entry per finished, revealed season, newest first.
+export type AwardWho = { name: string; team?: string; value: string; detail?: string; tag?: string; player_id?: string };
+export type SeasonAward = {
+  key: string; icon: string; label: string; sheet?: 'contracts'; win: AwardWho; runner?: AwardWho;
+  pieces?: { owner: string; gets: string[]; tone: 'good' | 'bad' | 'even' }[];
+};
+export type AwardContract = { name: string; who: string; salary: string; pts: string; value: string; player_id?: string };
+export type SeasonAwards = {
+  season: number; columns: string[];
+  moy: { name: string; team: string; grade: string; score: string; parts: [string, string][]; runner: string } | null;
+  managers: { name: string; grade: string; pts: string; parts: string[] }[];
+  groups: { title: string; awards: SeasonAward[] }[];
+  contracts: { best: AwardContract[]; worst: AwardContract[] };
 };

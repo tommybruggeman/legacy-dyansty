@@ -38,6 +38,7 @@ KINDS: dict[str, str] = {
     "trades": "Trades completed",
     "playoffs": "Playoffs",
     "rollover": "Rollover",
+    "awards": "Season awards",
     "shotgun": "Shotgun watch",
     "app_moves": "Moves made in Sleeper",
 }
@@ -54,10 +55,11 @@ KIND_NOTES: dict[str, str] = {
     "trades": "A trade was completed in the league.",
     "playoffs": "You clinched a spot, and when the bracket is set.",
     "rollover": "The day a new season starts.",
+    "awards": "The Tuesday after the final: the season's awards are out.",
     "shotgun": "Monday at 5 PM ET, only if you can still finish last that week.",
     "app_moves": "A reminder when you change something in Sleeper after the league moved into the app.",
 }
-NOT_LIMITED = {"cap", "status", "app_moves"}  # never counted toward (or stopped by) the weekly limit (status has its own switch)
+NOT_LIMITED = {"cap", "status", "app_moves", "awards"}  # never counted toward (or stopped by) the weekly limit (status has its own switch)
 
 
 # ---- time helpers -----------------------------------------------------------------------------------
@@ -395,6 +397,11 @@ def bracket_set(*, season: int, seed: int, opp: str | None, week: int) -> Alert:
 def rollover_done(*, season: int) -> Alert:
     return Alert("rollover", f"rollover:{season}", f"{season - 1} → {season}",
                  "A new season has started in Legacy. Take a look at your team.", "/my-team")
+
+
+def awards_out(*, season: int) -> Alert:
+    return Alert("awards", f"season-awards:{season}", f"The {season} awards are in 🏆",
+                 "Manager of the Year, MVP, Fleeced, Shotgun King and more. See who won.", "/history?tab=Awards")
 
 
 def _players(n: int) -> str:
