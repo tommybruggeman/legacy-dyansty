@@ -301,7 +301,7 @@ def season_stat_rows(client: Any, season: int) -> list[dict[str, Any]]:
         page = 1000
         try:
             for start in range(0, 20000, page):
-                chunk = (client.table("nfl_player_stats").select("week, position, team, opponent, attempts, carries, sacks, targets, passing_yards, passing_epa, rushing_yards, fantasy_points_ppr").eq("season", season).eq("season_type", "REG")
+                chunk = (client.table("nfl_player_stats").select("gsis_id, week, position, team, opponent, attempts, carries, sacks, targets, passing_yards, passing_epa, rushing_yards, fantasy_points_ppr").eq("season", season).eq("season_type", "REG")
                          .order("gsis_id").order("week").range(start, start + page - 1).execute().data or [])
                 rows.extend(chunk)
                 if len(chunk) < page:
