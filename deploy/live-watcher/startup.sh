@@ -22,10 +22,28 @@ fi
 if [ ! -d "$APP/.git" ]; then
   git clone --depth 1 "$REPO" "$APP"
 fi
+# Self-heal the checkout on every boot: put every tracked file back to main. A pull cut off on this 1 GB machine
+# (2026-12-20) left api/player_news.py as an empty file; every status copy then failed for a week, and later pulls
+# touching that file would have failed too. Nothing on the VM is edited by hand, so nothing local is lost.
+echo "boot: checkout"
+heal() { timeout 180 git -C "$APP" fetch --depth 1 --quiet origin main && git -C "$APP" reset --hard --quiet FETCH_HEAD; }
+# A fetch cut off mid-write (the VM reset on 2026-12-28 17:40 UTC) leaves an empty object file that breaks every later
+# fetch ("loose object ... is corrupt"): clear empty objects and try again, and as a last resort clone fresh.
+heal || { echo "boot: clearing empty git objects"; find "$APP/.git/objects" -type f -empty -delete; heal; } || {
+  echo "boot: re-cloning the checkout"
+  rm -rf "$APP.fresh" && git clone --depth 1 --quiet "$REPO" "$APP.fresh" \
+    && rm -rf "$APP.fresh/.venv" && { [ ! -d "$APP/.venv" ] || mv "$APP/.venv" "$APP.fresh/.venv"; } \
+    && rm -rf "$APP.old" && mv "$APP" "$APP.old" && mv "$APP.fresh" "$APP" && rm -rf "$APP.old"
+} || echo "boot: checkout self-heal skipped"
+echo "boot: checkout at $(git -C "$APP" rev-parse --short HEAD 2>/dev/null)"
+echo "boot: packages"
 python3 -m venv "$APP/.venv"
-"$APP/.venv/bin/pip" install --quiet --upgrade supabase requests pandas
+# Time-boxed (2026-12-28: a boot sat over an hour around here with no output, so the services were never restarted
+# onto new code). The packages already installed keep working if an upgrade doesn't finish.
+timeout 900 "$APP/.venv/bin/pip" install --quiet --upgrade supabase requests pandas || echo "boot: pip (core) did not finish; keeping installed packages"
 # The alert job uses the app's server code (api/), which needs the website's packages plus HTTP/2 + JWT for Apple.
-"$APP/.venv/bin/pip" install --quiet --upgrade -r "$APP/requirements.txt" "httpx[http2]" "pyjwt[crypto]"
+timeout 900 "$APP/.venv/bin/pip" install --quiet --upgrade -r "$APP/requirements.txt" "httpx[http2]" "pyjwt[crypto]" || echo "boot: pip (app) did not finish; keeping installed packages"
+echo "boot: services"
 
 secret() { gcloud secrets versions access latest --secret="$1" --quiet; }
 umask 077
@@ -44,8 +62,14 @@ Wants=network-online.target
 
 [Service]
 EnvironmentFile=/etc/legacy-watcher.env
+# The Apple key for the lock screen Live Activity loop, which runs inside this process (LIVE_ACTIVITY=1). The file
+# is written further down; systemd reads it when the service starts at the end of this script.
+EnvironmentFile=-/etc/legacy-alerts.env
+Environment=LIVE_ACTIVITY=1 LIVE_FLAG=/run/legacy-live-games
 WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
+# Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
+# branches" from 2026-12-27, so new code stopped reaching the VM.
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=$APP/.venv/bin/python scripts/live_watcher.py
 Restart=always
 RestartSec=30
@@ -94,7 +118,9 @@ Wants=network-online.target
 Type=oneshot
 EnvironmentFile=/etc/legacy-alerts.env
 WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
+# Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
+# branches" from 2026-12-27, so new code stopped reaching the VM.
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=$APP/.venv/bin/python scripts/push_alerts.py
 TimeoutStartSec=240
 MemoryMax=600M
@@ -112,30 +138,11 @@ AccuracySec=15s
 WantedBy=timers.target
 UNIT
 
-# Lock screen Live Activities: always on (GitHub's game-window schedule started it up to 4 hours late). With no
-# activity running it checks Supabase once a minute; with one, every 15 seconds. Same env file as the alerts.
-cat > /etc/systemd/system/legacy-live-activity.service <<UNIT
-[Unit]
-Description=Legacy Dynasty lock screen Live Activity watcher
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-EnvironmentFile=/etc/legacy-alerts.env
-Environment=MAX_MINUTES=1500 INTERVAL=15
-WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
-ExecStart=$APP/.venv/bin/python scripts/live_activity_watcher.py
-Restart=always
-RestartSec=20
-MemoryMax=450M
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-# The daily 9:00 UTC update restarts it too, so it runs the latest code.
-sed -i 's|^ExecStart=/bin/systemctl restart legacy-watcher.service$|ExecStart=/bin/systemctl restart legacy-watcher.service legacy-live-activity.service|' \
-  /etc/systemd/system/legacy-watcher-update.service
+# Lock screen Live Activities (2026-12-11): the loop now runs inside the live stats watcher (LIVE_ACTIVITY=1 above),
+# woken the moment new stat lines are saved. Its own service is retired: on Sundays this 1 GB machine ran out of memory
+# with it as a separate Python process, and each lock screen refresh took 1-2 minutes instead of 15 seconds.
+systemctl disable --now legacy-live-activity.service 2>/dev/null || true
+rm -f /etc/systemd/system/legacy-live-activity.service
 
 # Player status watcher (Tommy, 2026-11-17: "a player ruled out on Friday should be updated the second it's
 # announced"): always on, reads ESPN's injury report every minute (rosters every 5) into our own player status and
@@ -150,7 +157,9 @@ Wants=network-online.target
 EnvironmentFile=/etc/legacy-alerts.env
 Environment=INTERVAL=60
 WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
+# Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
+# branches" from 2026-12-27, so new code stopped reaching the VM.
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=$APP/.venv/bin/python scripts/status_watch.py
 Restart=always
 RestartSec=30
@@ -159,8 +168,6 @@ MemoryMax=350M
 [Install]
 WantedBy=multi-user.target
 UNIT
-sed -i 's|^ExecStart=/bin/systemctl restart legacy-watcher.service legacy-live-activity.service$|ExecStart=/bin/systemctl restart legacy-watcher.service legacy-live-activity.service legacy-status.service|' \
-  /etc/systemd/system/legacy-watcher-update.service
 
 # Sleeper sync every 15 minutes (Tommy, 2026-11-17): GitHub's "every 15 minutes" schedule only ran about every 6 hours,
 # so trades and pickups reached the app hours late. Same job as .github/workflows/sleeper-sync.yml (kept as a backup);
@@ -183,7 +190,9 @@ Wants=network-online.target
 Type=oneshot
 EnvironmentFile=/etc/legacy-sync.env
 WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
+# Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
+# branches" from 2026-12-27, so new code stopped reaching the VM.
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
 ExecStart=/usr/bin/flock -n /run/legacy-sleeper-sync.lock $APP/.venv/bin/python scripts/run_sleeper_sync.py
 ExecStartPost=-$APP/.venv/bin/python scripts/notify_trades.py
 TimeoutStartSec=600
@@ -218,7 +227,13 @@ Type=oneshot
 EnvironmentFile=/etc/legacy-sync.env
 Environment=NFL_PRACTICE_STATE=/var/lib/legacy-practice.state
 WorkingDirectory=$APP
-ExecStartPre=-/usr/bin/git -C $APP pull --ff-only --quiet
+# Each start takes main as it is (fetch + reset): 'git pull' here failed with "Cannot fast-forward to multiple
+# branches" from 2026-12-27, so new code stopped reaching the VM.
+ExecStartPre=-/bin/sh -c 'find $APP/.git/objects -type f -empty -delete; /usr/bin/git -C $APP fetch --depth 1 --quiet origin main && /usr/bin/git -C $APP reset --hard --quiet FETCH_HEAD'
+# Sits out while 2+ NFL games are live (the stats watcher keeps the count in /run/legacy-live-games): no practice news
+# comes mid-game, and this job's memory pushed the live watchers into swap on Sundays. Thursday night (1 game) still runs.
+# (A stale count from a stopped watcher is ignored after 5 minutes. \$\$ is a plain \$ to systemd.)
+ExecCondition=/bin/sh -c 'f=/run/legacy-live-games; [ -n "\$\$(find \$\$f -mmin -5 2>/dev/null)" ] && [ "\$\$(cat \$\$f)" -ge 2 ] && exit 1; exit 0'
 ExecStart=/usr/bin/flock -n /run/legacy-practice.lock $APP/.venv/bin/python -m pipeline.nfl_data.run --practice
 TimeoutStartSec=600
 MemoryMax=400M
@@ -237,5 +252,16 @@ WantedBy=timers.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now legacy-watcher.service legacy-watcher-update.timer legacy-alerts.timer legacy-sleeper-sync.timer legacy-live-activity.service legacy-status.service legacy-practice.timer
-systemctl restart legacy-watcher.service legacy-live-activity.service legacy-status.service
+# The daily 9:00 UTC update restarts the always-on services on the latest code.
+cat > /etc/systemd/system/legacy-watcher-update.service <<UNIT
+[Unit]
+Description=Restart the live stats watcher on the latest code
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart legacy-watcher.service legacy-status.service
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now legacy-watcher.service legacy-watcher-update.timer legacy-alerts.timer legacy-sleeper-sync.timer legacy-status.service legacy-practice.timer
+systemctl restart legacy-watcher.service legacy-status.service

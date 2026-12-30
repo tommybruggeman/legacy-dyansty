@@ -168,7 +168,7 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
                                            win_points=int(ai.get("win_points", 2) or 2), bonus_points=int(ai.get("top_scorer_bonus_points", 1) or 1), playoff_start_week=playoff_start))
         if app:
             from api import activity
-            events.extend(activity.load_app_rows(client, league_id, season, app["since"], teams))
+            events.extend(app_history_rows(activity.load_app_rows(client, league_id, season, app["since"], teams)))
         for draft in _get(f"{SLEEPER}/league/{sid}/drafts") or []:
             picks = _get(f"{SLEEPER}/draft/{draft['draft_id']}/picks") or []
             events.extend(build_draft_events(league_id, season, draft, picks, owners, players))
@@ -177,6 +177,23 @@ def sync_league(client: Any, league: dict[str, Any], players: dict[str, dict[str
         written += sync_results(client, league_id, season, sid, app, week_rows, owners, players)
         print(f"[league_history] {league.get('name')} {season}: {len(events)} events, {len(matchups)} matchup rows", flush=True)
     return written
+
+
+def app_history_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The app's pickups and drops (api.activity.app_rows) completed into league_history_events rows: source and a
+    one-line summary, which the table requires/shows like the Sleeper moves (source is NOT NULL; without it every
+    sync after the first app pickup failed)."""
+    stamp = now_iso()
+    out = []
+    for r in rows:
+        owner, name, pos = r.get("owner_name") or "?", r.get("player_name") or r.get("player_id") or "?", r.get("position") or "?"
+        if r.get("kind") == "drop":
+            summary = f"{owner} dropped {name} ({pos})"
+        else:
+            price = f" for ${r['faab_bid']:g} FAAB" if r.get("kind") == "waiver" and r.get("faab_bid") is not None else ""
+            summary = f"{owner} added {name} ({pos}){price}"
+        out.append({"counterparty_names": [], "summary": summary, **r, "source": "app", "refreshed_at": stamp})
+    return out
 
 
 def sync_results(client: Any, league_id: str, season: int, sid: str, app: dict[str, Any], week_rows: dict[int, list[dict[str, Any]]],
@@ -210,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     leagues = [l for l in (q.execute().data or []) if l.get("sleeper_league_id")]
     players = load_players()
     ok = True
-    for league in leagues:
+    for i, league in enumerate(leagues, start=1):
         started = now_iso()
         try:
             n = sync_league(client, league, players)
@@ -218,7 +235,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             ok = False
             log_run(client, "league_history", started_at=started, rows_written=0, ok=False, detail=f"{league.get('name')}: {type(exc).__name__}: {exc}\n{traceback.format_exc()[-1200:]}")
-            print(f"[league_history] {league.get('name')}: FAILED {type(exc).__name__}: {exc}", flush=True)
+            # Type and database error code only: this log is public, and a database error repeats the failing row
+            # (owner and player names). The full message stays in the private run log above.
+            print(f"[league_history] league {i}: FAILED {type(exc).__name__} {getattr(exc, 'code', '') or ''}".rstrip(), flush=True)
     return 0 if ok else 1
 
 

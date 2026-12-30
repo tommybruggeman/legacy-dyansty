@@ -357,6 +357,10 @@ def sync(client: Any, league_id: str, sleeper_id: str, season: int) -> None:
         def with_forfeits(week: int, rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
             rows = rows if rows is not None else (sleeper.raw(f"league/{sleeper_id}/matchups/{week}", ttl=3600) or [])
             return mark_auto_losses(rows, forfeits[week]) if week in forfeits else rows
+        if switch.get("enabled") and current >= own_from:
+            sleeper.claim(f"league/{sleeper_id}/", own_from, current)  # never Sleeper's copy of the app's weeks
+        else:
+            sleeper.unclaim(f"league/{sleeper_id}/")
         if not switch.get("enabled") or current < own_from:
             # Still on Sleeper for rosters and lineups, but every point is ours: each week's starters (Sleeper's rows)
             # scored by our engine from our own stat lines (week_lines: official finals, the live watcher, and
@@ -403,4 +407,41 @@ def sync(client: Any, league_id: str, sleeper_id: str, season: int) -> None:
             sleeper.put(f"league/{sleeper_id}/losers_bracket", result["losers_bracket"])
         return {"weeks": sorted(result["weeks"])}
 
-    cache.cached(("own_league", league_id, sleeper_id), SYNC_TTL, load)
+    key = ("own_league", league_id, sleeper_id)
+    try:
+        cache.cached(key, SYNC_TTL, load)
+        FAILURES.pop(str(league_id), None)
+    except Exception as exc:
+        # Keep the last good copy (overrides stay in place) and retry after SYNC_TTL rather than on every request.
+        cache.store(key, SYNC_TTL, {"error": type(exc).__name__})
+        report_failure(league_id, exc)
+        raise
+
+
+# league id -> (monotonic time, "Type: message @ file:line") of the last failed rebuild, for logs and /health.
+FAILURES: dict[str, tuple[float, str]] = {}
+_LOG_EVERY = 60.0
+
+
+def report_failure(league_id: str, exc: BaseException) -> None:
+    """Log a failed rebuild (at most once a minute per league) instead of failing silently. Type, short message and
+    the innermost line of our code only: these logs can be public (Actions), and the messages come from our code and
+    the database client, not league data."""
+    import sys
+    import time
+    import traceback
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if "site-packages" not in f.filename] or traceback.extract_tb(exc.__traceback__)
+    at = f" @ {frames[-1].filename.rsplit('/', 1)[-1]}:{frames[-1].lineno}" if frames else ""
+    what = f"{type(exc).__name__}: {str(exc)[:120]}{at}"
+    now = time.monotonic()
+    last = FAILURES.get(str(league_id))
+    FAILURES[str(league_id)] = (now, what)
+    if last is None or now - last[0] >= _LOG_EVERY or last[1] != what:
+        print(f"OWN_LEAGUE_SYNC_FAILED {what}", file=sys.stderr, flush=True)
+
+
+def recent_failures(seconds: float = 900.0) -> list[str]:
+    """The failure text of every league whose last rebuild failed within `seconds` (no league ids)."""
+    import time
+    now = time.monotonic()
+    return [what for when, what in FAILURES.values() if now - when <= seconds]

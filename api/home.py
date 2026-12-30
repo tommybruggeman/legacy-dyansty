@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
+from api import game_pairs
 from services.matchups_view import LOCK_PER_PLAYER, LOCK_REMAINING_MULT
 from services.matchups_view import _team_points as team_points
 from services.standings_rules import TOP_FIVE_POINTS, WIN_POINTS
@@ -261,7 +262,10 @@ def playoff_bye(view: dict[str, Any] | None, my_roster_id: int | None) -> dict[s
                 g = next((x for x in tree if x.get("m") == int(m)), None)
                 if g:
                     feeder = {"kind": kind, "names": [x["name"] for x in g["teams"] if x.get("roster_id")]}
-    return {"me": side(me), "them": side(them), "next_week": min(nxt["weeks"]) if nxt else None, "next_vs": vs, "feeder": feeder}
+    mid = view.get("bye_matchup_id")
+    if mid is not None and them:  # me first on the game page
+        mid = game_pairs.pair_id(me["roster_id"], them["roster_id"])
+    return {"me": side(me), "them": side(them), "matchup_id": mid, "next_week": min(nxt["weeks"]) if nxt else None, "next_vs": vs, "feeder": feeder}
 
 
 def champion(view: dict[str, Any] | None, my_roster_id: int | None) -> dict[str, Any] | None:

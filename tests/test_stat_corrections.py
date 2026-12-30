@@ -93,3 +93,13 @@ def test_def_lines_from_team_stats():
     lines = nflverse_lines.def_lines(rows, 5, {"LAR": 17, "SF": 24})
     assert lines["LAR"]["stats"] == {"sack": 3.0, "int": 1.0, "def_td": 1.0, "yds_allow": 379.0, "pts_allow": 17.0, "gp": 1}
     assert lines["SF"]["stats"]["yds_allow"] == 320.0 and lines["SF"]["pos"] == "DEF"
+    assert lines["SF"]["stats"]["pts_allow"] == 18.0  # LA's pick-six (6) isn't on SF's defense
+
+
+def test_points_allowed_skips_fumble_return_tds_but_not_return_tds():
+    from scoring import nflverse_lines
+    rows = [{"season_type": "REG", "week": "3", "team": "MIN", "opponent_team": "GB", "fumble_recovery_tds": "1"},
+            {"season_type": "REG", "week": "3", "team": "GB", "opponent_team": "MIN", "special_teams_tds": "1"}]
+    lines = nflverse_lines.def_lines(rows, 3, {"MIN": 21, "GB": 27})
+    assert lines["GB"]["stats"]["pts_allow"] == 21.0  # MIN's fumble-return TD comes off
+    assert lines["MIN"]["stats"]["pts_allow"] == 21.0  # GB's kick return TD stays in

@@ -9,7 +9,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Iterable
 
-from api import sleeper
+from api import game_pairs, sleeper
 from services.team_roster_state import (
     calculate_team_financials,
     load_team_state,
@@ -620,7 +620,7 @@ def box_score(
     held: dict[int, dict[str, list[str]]] | None = None,
 ) -> dict[str, Any] | None:
     """Both lineups of one game, slot by slot. `held` = each roster's taxi/IR players from our database."""
-    rows = [r for r in (sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=ttl) or []) if r.get("matchup_id") == matchup_id]
+    rows = game_pairs.game_rows(sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=ttl) or [], matchup_id)
     if len(rows) < 2:
         return None
     lineup_slots = [s for s in slots if s in LINEUP_SLOTS]
@@ -692,12 +692,12 @@ def bench_ids(sleeper_id: str, row: dict[str, Any], starters: Iterable[str], hel
 
 def starter_ids(sleeper_id: str, week: int, matchup_id: int, ttl: int = 60) -> list[str]:
     rows = sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=ttl) or []
-    return [_text(p) for r in rows if r.get("matchup_id") == matchup_id for p in (r.get("starters") or [])]
+    return [_text(p) for r in game_pairs.game_rows(rows, matchup_id) for p in (r.get("starters") or [])]
 
 
 def matchup_player_ids(sleeper_id: str, week: int, matchup_id: int, ttl: int = 60, held: dict[int, dict[str, list[str]]] | None = None) -> list[str]:
     """Every player on both rosters of one game (starters and everyone else), for name and position lookups."""
-    rows = [r for r in (sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=ttl) or []) if r.get("matchup_id") == matchup_id]
+    rows = game_pairs.game_rows(sleeper.get(f"league/{sleeper_id}/matchups/{week}", ttl=ttl) or [], matchup_id)
     held_pids = [pid for r in rows for ids in held_ids(sleeper_id, r, held).values() for pid in ids]  # taxi/IR, in case the row leaves them out
     return [_text(p) for r in rows for p in (r.get("starters") or []) + (r.get("players") or [])] + held_pids
 

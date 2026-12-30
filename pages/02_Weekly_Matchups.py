@@ -26,7 +26,7 @@ from services.app_context import (
     last_scored_week,
     resolve_my_team,
 )
-from services.matchups_view import apply_projected_ranks, box_score_html, build_games, matchup_cards_html, playoff_html
+from services.matchups_view import apply_projected_ranks, box_score_html, build_games, matchup_cards_html, playoff_box_games, playoff_html
 
 
 ICON = Path(__file__).resolve().parents[1] / "assets" / "page_icon.png"
@@ -1701,8 +1701,10 @@ def _matchups_body() -> None:
 
             # Box scores once the playoffs are really being played
             # (Sleeper pairs the playoff teams itself by then).
-            if not playoff_view["projected"] and selected_week <= current_nfl_week() and games:
-                _render_box_score(games, selected_week)
+            # Bye pairs and other non head-to-head pairings open too (Tommy, 2026-12-20).
+            box_games = playoff_box_games(playoff_view, games or [])
+            if not playoff_view["projected"] and selected_week <= current_nfl_week() and box_games:
+                _render_box_score(box_games, selected_week)
 
         elif not games:
 

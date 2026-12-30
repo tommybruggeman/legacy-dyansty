@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
-from api import own_league
+from api import game_pairs, own_league
 from services.matchups_view import _team_points
 
 # Settings > "Weeks per playoff round": 1 = one week each, 2 = two weeks each, 3 = one-week rounds and a two-week
@@ -165,6 +165,8 @@ def build(
         if t1 and t2 and week in gw:
             a, b = row_mid.get((week, t1["roster_id"])), row_mid.get((week, t2["roster_id"]))
             mid = a if a is not None and a == b else None
+            if mid is None and week <= current_week:  # set on the bracket but not paired in the week's rows: open by the two teams
+                mid = game_pairs.pair_id(t1["roster_id"], t2["roster_id"])
         return {
             "bracket": kind, "round": r, "m": int(game.get("m") or 0),
             "label": round_name(r, cfg["rounds"], game.get("p")) if kind == "winners" else loser_name(r, game.get("p"), cfg["teams"]),
@@ -221,13 +223,16 @@ def build(
     playing = {t.get("roster_id") for g in losers_now for t in g["teams"]}
     lrnd = next((r for r, ws in lweeks.items() if week in ws), None)
     byes = [team(rid, lrnd, lweeks) for rid in loser_seeds if rid not in playing and losers_now and lrnd]
+    byes = [b for b in byes if b]
+    # The bye pair isn't a head-to-head game, but it still opens side by side like one (Tommy, 2026-12-20).
+    bye_mid = game_pairs.pair_id(byes[0]["roster_id"], byes[1]["roster_id"]) if len(byes) == 2 and week <= current_week else None
     champion = next((g["winner"] for g in tree if g["place"] == 1 and g["state"] == "final"), None)
     return {
         "week": week, "round": rnd, "rounds": cfg["rounds"], "leg": weeks[rnd].index(week) + 1 if week in weeks[rnd] else len(weeks[rnd]),
         "legs": len(weeks[rnd]),
         "round_name": round_name(rnd, cfg["rounds"], None if rnd < cfg["rounds"] else 1),
         "projected": projected, "start": cfg["start"], "last_week": cfg["last_week"],
-        "tree": tree, "games": this_round, "losers": losers_now, "byes": [b for b in byes if b], "loser_tree": loser_games,
+        "tree": tree, "games": this_round, "losers": losers_now, "byes": byes, "bye_matchup_id": bye_mid, "loser_tree": loser_games,
         "champion": team(champion, rnd) if champion else None,
     }
 

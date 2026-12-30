@@ -201,6 +201,20 @@ def record_corrections(client: Any, season: int, week: int, old: dict[str, Any],
     return out
 
 
+def saved_has_def(client: Any, season: int, week: int, row: Mapping[str, Any]) -> bool:
+    """Whether a saved week already holds team defense lines. The quick probe reads one team (DEN); when that team
+    had a bye the probe is empty, so read the week's lines once and look for any defense. Without this, a week where
+    DEN was off (2026 week 10) was re-saved every day forever."""
+    if row.get("has_def"):
+        return True
+    try:
+        lines = (client.table(TABLE).select("lines").eq("season", season).eq("week", week).limit(1)
+                 .execute().data or [{}])[0].get("lines") or {}
+    except Exception:
+        return False
+    return any(isinstance(line, Mapping) and line.get("pos") == "DEF" for line in lines.values())
+
+
 def main() -> int:
     from pipeline.nfl_data.common import fetch_text, service_client
     from pipeline.nfl_data.crosswalk import CROSSWALK_URL, Crosswalk
@@ -246,7 +260,7 @@ def main() -> int:
         saved = {}
     print(f"season {season}: current week {current}; nflverse has weeks {sorted(published) or 'none'}", flush=True)
     for week in range(1, min(current, 18) + 1):
-        if (saved.get(week) or {}).get("locked") and (saved.get(week) or {}).get("has_def"):
+        if (saved.get(week) or {}).get("locked") and saved_has_def(client, season, week, saved[week]):
             continue  # locked weeks saved before team defense lines existed are filled in once
         week_board = _get_json(f"{espn_feed.ESPN}/scoreboard?seasontype=2&week={week}&dates={season}") or {}
         done, last_kick = week_status(week_board)

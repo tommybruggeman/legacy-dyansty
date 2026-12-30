@@ -106,8 +106,10 @@ def public_page(name: str) -> Response:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    # own_league_failures: leagues whose own matchups/rosters rebuild failed in the last 15 minutes on this instance
+    # (their pages show the last good copy or nothing, never Sleeper's). A count only: this endpoint is public.
+    return {"status": "ok", "own_league_failures": len(own_league.recent_failures())}
 
 
 @app.get("/app/version")
@@ -2005,7 +2007,7 @@ def league_activity(limit: int = Query(150, ge=1, le=500), owner: tuple[Client, 
         contracts = {str(r.get("sleeper_player_id")): {"salary": r.get("contract_cap_hit") or r.get("cap_hit"), "years": r.get("contract_years_left")}
                      for r in states[0].get("roster", []) if r.get("sleeper_player_id")}
         return activity.feed(client, lid, ctx["sleeper_id"], current, _league_team_rows(client, lid), contracts, week=league.current_week(),
-                             dead_cap=activity.dead_cap_index(states))
+                             dead_cap=activity.dead_cap_index(states), cap_rows=activity.trade_cap_rows(states))
 
     data = cache.cached(("activity", lid, current), 120, build)
     return {"items": data["items"][:limit], "seasons": data["seasons"], "total": len(data["items"]), "me": ctx.get("owner_name")}

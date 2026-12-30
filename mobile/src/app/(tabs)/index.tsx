@@ -715,7 +715,10 @@ function ByeHero({ data }: { data: HomeData }) {
   const them = b.them ? firstName(b.them.name) : 'Bye';
   const next = b.next_week ? (b.next_vs ? `Week ${b.next_week}: you play ${firstName(b.next_vs)}`
     : b.feeder?.names.length === 2 ? `Week ${b.next_week}: you play the ${b.feeder.names.map(firstName).join('–')} ${b.feeder.kind === 'w' ? 'winner' : 'loser'}` : '') : '';
+  // Tap to see both lineups side by side, like any game (Tommy, 2026-12-20).
+  const open = b.matchup_id != null ? () => router.push(`/game/${data.week}/${b.matchup_id}`) : undefined;
   return (
+    <Pressable onPress={open} disabled={!open}>
     <Card gold>
       <Eyebrow right={<LivePill data={data} />} chip={`WK ${data.week}`}>{`BYE · WITH ${them.toUpperCase()}`}</Eyebrow>
       <View style={styles.vs}>
@@ -729,6 +732,7 @@ function ByeHero({ data }: { data: HomeData }) {
       </View>
       <Text style={styles.heroNote}>{pre ? 'Set your lineup: your score still counts for Shotgun Watch' : 'Your score counts for Shotgun Watch'}{next ? `\n${next}` : ''}</Text>
     </Card>
+    </Pressable>
   );
 }
 

@@ -694,6 +694,24 @@ def _po_losers(view: dict) -> str:
     return "".join(out)
 
 
+def playoff_box_games(view: dict, games: list) -> list:
+    """The box score picker's games in a playoff week: the week's own rows, plus every bracket game and the
+    consolation bye pair that has no shared row id (they open by their two teams, like the app)."""
+    out = list(games)
+    have = {g.get("matchup_id") for g in out}
+    week = view.get("week")
+    pairs = [g for g in [*view.get("tree", []), *view.get("losers", [])] if week in (g.get("weeks") or [])]
+    extra = [(g.get("matchup_id"), [t for t in g["teams"] if t.get("roster_id")]) for g in pairs]
+    if view.get("bye_matchup_id") is not None:
+        extra.append((view["bye_matchup_id"], list(view.get("byes") or [])))
+    for mid, teams in extra:
+        if mid is None or mid in have or len(teams) != 2:
+            continue
+        have.add(mid)
+        out.append({"matchup_id": mid, "teams": [{"roster_id": t["roster_id"], "name": t["name"], "score": t.get("score", 0.0)} for t in teams]})
+    return out
+
+
 def playoff_html(view: dict) -> str:
     """The playoff week view (api.playoffs.build) as HTML for the website."""
     leg_text = f' · WEEK {view["leg"]} OF {view["legs"]}' if view["legs"] > 1 else ""

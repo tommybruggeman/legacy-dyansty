@@ -84,7 +84,7 @@ def main() -> int:
         try:
             check(client, cache)
         except Exception as exc:  # keep watching; the next minute tries again
-            print(f"status check failed ({type(exc).__name__})", flush=True)
+            print(f"status check failed ({player_status.where(exc)})", flush=True)
         time.sleep(max(5.0, INTERVAL - (time.monotonic() - started)))
 
 

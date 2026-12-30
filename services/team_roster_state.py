@@ -22,7 +22,13 @@ def load_team_state(client:Any,league_id:str,season:int,league_team_id:str|None=
     request={"league_id":str(league_id),"season":int(season)}
     if _text(league_team_id):request["league_team_id"]=str(league_team_id)
     try:payload=client.rpc("read_canonical_team_state_authenticated",{"p_request":request}).execute().data
-    except Exception as exc:raise CanonicalTeamStateError("Canonical team state authorization/read failed") from exc
+    except Exception as exc:
+        # Background jobs (service key, no signed-in owner) read the whole league through the jobs reader
+        # (read_canonical_team_state_for_jobs, already in the database, service_role only). Team-scoped requests
+        # never fall back, so a job can't get other teams' rows where it asked for one team.
+        if _text(league_team_id):raise CanonicalTeamStateError("Canonical team state authorization/read failed") from exc
+        try:payload=client.rpc("read_canonical_team_state_for_jobs",{"p_league_id":str(league_id),"p_season":int(season)}).execute().data
+        except Exception:raise CanonicalTeamStateError("Canonical team state authorization/read failed") from exc
     if not isinstance(payload,Mapping) or payload.get("schema")!="canonical-team-state-v1":raise CanonicalTeamStateError("Canonical team state returned an invalid payload")
     if str(payload.get("league_id"))!=str(league_id) or int(payload.get("season",0))!=int(season):raise CanonicalTeamStateError("Canonical team state returned mismatched authority")
     result=dict(payload)
@@ -36,6 +42,31 @@ def load_team_state(client:Any,league_id:str,season:int,league_team_id:str|None=
     displayed_retained=[row for row in retained if not _text(league_team_id)or _text(row.get("retaining_league_team_id"))==_text(league_team_id)]
     result["dead_cap"]=[*result["dead_cap"],*[{**row,"league_team_id":row.get("retaining_league_team_id"),"player_name":_text(row.get("player_name"))or _text(row.get("player_id"))or"Player","adjustment_type":"trade_retained_salary"}for row in displayed_retained]]
     return result
+
+class JobsClient:
+    """A service-key Supabase client that reads team state the way background jobs must.
+
+    read_canonical_team_state_authenticated needs a signed-in owner, so a job holding the service key (the
+    lock screen watcher, push alerts) gets CanonicalTeamStateError from it. This wrapper sends that one call
+    to read_canonical_team_state_for_jobs (whole league) and passes every other call straight through."""
+
+    def __init__(self, client: Any):
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def rpc(self, name: str, params: Mapping[str, Any] | None = None, *args: Any, **kwargs: Any) -> Any:
+        if name == "read_canonical_team_state_authenticated":
+            req = (params or {}).get("p_request") or {}
+            return self._client.rpc("read_canonical_team_state_for_jobs",
+                                    {"p_league_id": str(req.get("league_id")), "p_season": int(req.get("season") or 0)})
+        return self._client.rpc(name, params, *args, **kwargs)
+
+
+def jobs_client(client: Any) -> Any:
+    """Wrap a service-key client once (wrapping twice is harmless)."""
+    return client if isinstance(client, JobsClient) else JobsClient(client)
 
 def _nfl_positions(client:Any,roster:list[dict[str,Any]])->list[dict[str,Any]]:
     """Each player's position from nfl_players (kept current from the NFL feeds), the same one lineup slots check.

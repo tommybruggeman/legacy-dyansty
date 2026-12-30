@@ -2,7 +2,7 @@
 
 The rules live in the database (supabase/migrations/20261213_app_waivers.sql): bids run Wednesday and Sunday at
 3:00 AM Eastern (highest bid wins, a tie goes to the earlier bid, salary = bid with a $1 minimum, one season);
-Sunday after the run any free agent can be added at $1; a drop charges dead cap for every season still owed at the
+Sunday after the run and all of Monday any free agent can be added at $1 (Tommy, 2026-12-28: Monday works like Sunday); a drop charges dead cap for every season still owed at the
 league's rate ($1 contracts free); nobody moves once his game has kicked off. This module turns rows into what the
 app shows.
 """
@@ -25,7 +25,7 @@ ERRORS = {
     "player_locked": "His game has already started this week.",
     "drop_not_yours": "That player isn't on your roster.",
     "roster_full": "Your roster is full. Pick someone to drop.",
-    "free_agency_closed": "Instant adds are open Sundays after the 3 AM run. Place a bid instead.",
+    "free_agency_closed": "Instant adds are open Sunday after the 3 AM run and all of Monday. Place a bid instead.",
     "claim_not_open": "That bid was already processed.",
     "not_your_claim": "That bid isn't yours.",
     "dead_cap_rule_missing": "The league's dead cap rule isn't set. Ask the commissioner.",
@@ -59,8 +59,9 @@ def next_run(now: datetime) -> datetime:
 
 
 def free_agency_open(now: datetime) -> bool:
+    """Sunday from the 3 AM run through Monday midnight Eastern (same rule as free_agency_open_private)."""
     local = now.astimezone(ET)
-    return local.isoweekday() == 7 and local.hour >= 3
+    return (local.isoweekday() == 7 and local.hour >= 3) or local.isoweekday() == 1
 
 
 def run_label(at: datetime) -> str:

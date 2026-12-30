@@ -190,3 +190,25 @@ def test_draft_board_locks_non_playoff_teams_and_moves_playoff_picks():
     assert all(p["locked"] for p in r1[:6]) and not any(p["locked"] for p in r1[6:])
     assert board["rounds"][1]["picks"][0]["owner"]["roster_id"] == 10  # only round 1 was traded
     assert all(sum([p["owner"]["pct"], *[o["pct"] for o in p["others"]]]) in range(98, 103) for p in r1[6:])
+
+
+def test_bye_pair_and_unpaired_games_still_open_side_by_side():
+    from api import game_pairs, home
+    v = view(15, 15, 14, me=5)
+    # The bye pair (5 and 6) has no game of its own, but opens by its two teams; Home puts me first.
+    assert game_pairs.rosters_of(v["bye_matchup_id"]) == (5, 6)
+    assert game_pairs.rosters_of(home.playoff_bye(v, 5)["matchup_id"]) == (5, 6)
+    assert game_pairs.rosters_of(home.playoff_bye(view(15, 15, 14, me=6), 6)["matchup_id"]) == (6, 5)
+    # The fixture's rows pair teams Sleeper's way, so bracket games open by their two teams too.
+    semi = next(g for g in v["tree"] if g["round"] == 1 and g["m"] == 1)
+    assert game_pairs.rosters_of(semi["matchup_id"]) == (1, 4)
+    # A week not played yet has nothing to open.
+    assert view(15, 9, 8)["bye_matchup_id"] is None
+
+
+def test_game_rows_by_id_or_by_two_teams():
+    from api import game_pairs
+    week_rows = [{"roster_id": r, "matchup_id": None if r in (5, 6) else (r + 1) // 2} for r in range(1, 11)]
+    assert [r["roster_id"] for r in game_pairs.game_rows(week_rows, 2)] == [3, 4]
+    assert [r["roster_id"] for r in game_pairs.game_rows(week_rows, game_pairs.pair_id(6, 5))] == [6, 5]
+    assert game_pairs.rosters_of(103) is None and game_pairs.rosters_of(game_pairs.PAIR_BASE + 505) is None
