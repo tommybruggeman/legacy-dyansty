@@ -57,6 +57,33 @@ def seal(obj: Any) -> str:
                                         "b": base64.b64encode(body).decode()}).encode()).decode()
 
 
+def service_rookie_deals(client: Any, league_id: str, state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """read_rookie_deals_authenticated, ported for a service-role job (same rules, approximated on current salary)."""
+    chain, lid = [league_id], league_id
+    for _ in range(20):
+        prev = client.table("league_lineage").select("previous_league_id").eq("league_id", lid).limit(1).execute().data or []
+        if not prev or not prev[0].get("previous_league_id"):
+            break
+        lid = str(prev[0]["previous_league_id"])
+        chain.append(lid)
+    board: dict[str, dict[str, Any]] = {}
+    for b in client.table("rookie_draft_board_assignments").select("*").in_("league_id", chain).execute().data or []:
+        if b.get("rookie_contract_provenance") and (b["player_id"] not in board or int(b.get("draft_year") or 0) > int(board[b["player_id"]].get("draft_year") or 0)):
+            board[b["player_id"]] = b
+    taxi: dict[str, set[str]] = {}
+    for t in client.table("rookie_taxi_assignments").select("player_id, league_season_id").in_("league_id", chain).execute().data or []:
+        taxi.setdefault(str(t["player_id"]), set()).add(str(t["league_season_id"]))
+    salary = {str(r.get("sleeper_player_id")): float(r.get("contract_cap_hit") or r.get("cap_hit") or 0) for r in state.get("roster") or []}
+    out = {}
+    for pid, b in board.items():
+        n = len(taxi.get(pid, ()))
+        end = int(b.get("draft_year") or 0) + int(b.get("original_contract_term") or 0) - 1 + n
+        out[pid] = {"rookie_deal": pid in salary and abs(salary[pid] - float(b.get("original_salary") or 0)) < 0.01,
+                    "expected_end": end, "option_salary": float(b.get("one_time_option_salary") or 0),
+                    "option_consumed": bool(b.get("option_consumed")), "taxi_seasons": n}
+    return out
+
+
 def main() -> int:
     from supabase import create_client
 
@@ -73,6 +100,11 @@ def main() -> int:
     sid = str(league.get("sleeper_league_id") or "")
     base = fill_from_sleeper(client, _state(client, lid, season), sid, lid) if sid else _state(client, lid, season)
     shared = fo_api.with_outlook(client, lid, season, base)
+    if not any(r.get("option_salary") for r in shared.get("roster") or []):
+        # the rookie-deal RPC only answers a signed-in member; this job runs as the service role, so rebuild it here
+        from league_ai.contract_outlook import annotate
+        shared = annotate(base, service_rookie_deals(client, lid, base), season, 1)
+    print(f"rookie deals source: {'app RPC' if any(r.get('option_salary') for r in fo_api.with_outlook(client, lid, season, base).get('roster') or []) else 'service port'}", flush=True)
     signed = sum(1 for r in shared.get("roster") or [] if r.get("signed_thru"))
     options = sum(1 for r in shared.get("roster") or [] if r.get("option_salary"))
     print(f"season {season}: {len(shared.get('roster') or [])} roster rows, {signed} with signed_thru, {options} with a rookie option", flush=True)
