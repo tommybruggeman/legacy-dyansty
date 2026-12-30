@@ -6,7 +6,15 @@
 # (after proving their only missing native code is guarded), so owners get it without updating the app.
 name: App update (no review)
 
+# Runs by itself on every merge to main that changes the app (Tommy, 2026-12-13: every update reaches every
+# owner), and can still be started by hand.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "scripts/older_runtimes.sh"
+      - ".github/workflows/app-update.yml"
   workflow_dispatch:
     inputs:
       message:
@@ -16,6 +24,10 @@ on:
 concurrency:
   group: app-update
   cancel-in-progress: false
+
+env:
+  # By hand: the message typed in. On a merge: the merge's first line.
+  MESSAGE: ${{ inputs.message || github.event.head_commit.message }}
 
 jobs:
   update:
@@ -39,8 +51,8 @@ jobs:
           EXPO_PUBLIC_API_URL: https://legacy-api-94901925561.us-central1.run.app
           EXPO_PUBLIC_SUPABASE_URL: https://fhyaahtdbqbdbbspynye.supabase.co
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          MESSAGE: ${{ inputs.message }}
         run: |
+          MESSAGE="$(printf '%s' "$MESSAGE" | head -n1 | cut -c1-200)"
           [ -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "SUPABASE_ANON_KEY secret is missing"; exit 1; }
           npx -y eas-cli@latest update --channel production --environment production --platform ios --message "$MESSAGE" --non-interactive
       - name: Also publish to older App Store builds
@@ -49,5 +61,4 @@ jobs:
           EXPO_PUBLIC_API_URL: https://legacy-api-94901925561.us-central1.run.app
           EXPO_PUBLIC_SUPABASE_URL: https://fhyaahtdbqbdbbspynye.supabase.co
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          MESSAGE: ${{ inputs.message }}
-        run: bash ../scripts/older_runtimes.sh
+        run: MESSAGE="$(printf '%s' "$MESSAGE" | head -n1 | cut -c1-200)" bash ../scripts/older_runtimes.sh
