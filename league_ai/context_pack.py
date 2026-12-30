@@ -160,16 +160,20 @@ def _rules_section(rules: Mapping[str, Any], ai: LeagueAISettings) -> str:
             + (f" plus {rules.get('rookie_option_years')} option year(s)" if rules.get("rookie_option_years") else "")
             + (" on a slotted rookie scale." if rules.get("rookie_scale_enabled") else ".")
         )
+    lines.append("- Over the cap: a team may go over (claims still go through), but a team still over the cap at the week's first Sunday "
+                 "kickoff forfeits that week (auto-loss, no top-scorer point).")
+    lines.append("- Offseason: the season ends after the last game; rookie team options are kept or let go by the June 30 rollover, when "
+                 "expired contracts leave rosters for free agency and every remaining contract moves down a year.")
     lines.append(f"- {scoring_summary(ai)}")
     if ai.house_rules.strip():
         lines.append("- House rules (commissioner notes): " + ai.house_rules.strip().replace("\n", " "))
     return "\n".join(lines)
 
 
-def _roster_table(rows: list[Mapping[str, Any]]) -> str:
+def _roster_table(rows: list[Mapping[str, Any]], season: int = 0) -> str:
     order = {"QB": 0, "RB": 1, "WR": 2, "TE": 3, "K": 4, "DEF": 5, "DST": 5}
     rows = sorted(rows, key=lambda r: (order.get(_text(r.get("pos")).upper(), 9), -float(_money(r.get("cap_hit")))))
-    lines = ["| Player | Pos | Cap hit | Yrs left | Type | Flags |", "|---|---|---|---|---|---|"]
+    lines = ["| Player | Pos | Cap hit | Yrs left | Thru | Type | Flags |", "|---|---|---|---|---|---|---|"]
     for r in rows:
         flags = []
         d = r.get("roster_designation")
@@ -183,13 +187,24 @@ def _roster_table(rows: list[Mapping[str, Any]]) -> str:
         ctype = _text(r.get("contract_type"))
         if is_no_contract(r):
             # on the Sleeper roster, but the app has no contract for him this season
-            lines.append(f"| {_text(r.get('player_name'))} | {_text(r.get('pos')) or '?'} | n/a | n/a | no contract in app | {' '.join(flags + ['NO CONTRACT'])} |")
+            lines.append(f"| {_text(r.get('player_name'))} | {_text(r.get('pos')) or '?'} | n/a | n/a | n/a | no contract in app | {' '.join(flags + ['NO CONTRACT'])} |")
             continue
+        if r.get("option_salary"):
+            flags.append(f"option {_fmt_money(r.get('option_salary'))}")
         lines.append(
             f"| {_text(r.get('player_name'))} | {_text(r.get('pos')) or '?'} | {_fmt_money(r.get('cap_hit'))} | "
-            f"{r.get('contract_years_left', '?')} | {ctype or acq or ''} | {' '.join(flags)} |"
+            f"{r.get('contract_years_left', '?')} | {_thru(r, season)} | {ctype or acq or ''} | {' '.join(flags)} |"
         )
     return "\n".join(lines)
+
+
+def _thru(r: Mapping[str, Any], season: int) -> str:
+    if r.get("signed_thru"):
+        return str(r["signed_thru"])
+    try:
+        return str(int(season) + max(int(r.get("contract_years_left")), 1) - 1) if season else "?"
+    except (TypeError, ValueError):
+        return "?"
 
 
 def _dead_cap_lines(state: Mapping[str, Any], league_team_id: str) -> list[str]:
@@ -293,7 +308,20 @@ def build_league_pack(inputs: PackInputs) -> str:
     parts.append("\n".join(lines))
 
     # Rosters
+    outlook: dict[str, str] = {}
+    if any("signed_thru" in r for r in roster):
+        try:
+            from league_ai.contract_outlook import pack_lines
+
+            outlook = pack_lines({**state, "roster": list(state.get("roster") or [])}, int(inputs.season), float(salary_cap or 225))
+        except Exception:
+            outlook = {}
     parts.append("## Rosters and contracts (cap hit is this season's charge after retained salary)\n"
+                 f"Thru = the last season he is under contract (taxi seasons already added). A player with Thru {inputs.season} is gone from "
+                 f"the team at the next rollover unless his row shows 'option $X': that rookie team option keeps him for $X a season "
+                 f"(the option years in the rules), the owner's call by the rollover deadline. So a team's {int(inputs.season) + 1} roster = "
+                 f"players with Thru {int(inputs.season) + 1} or later, plus any options it picks up, plus its rookie picks and free agents it "
+                 "adds. The 'next season' line under each team sums this up; use query_league_data (team_seasons, contracts) for later seasons.\n"
                  "Rows flagged NO CONTRACT are on the team's Sleeper roster, but the app has no contract for them this season (it ran out or was never "
                  "entered). They are on the team: count them for lineups, depth and trades. Their salary is unknown and not in the cap figures, so "
                  "say so when it matters, and suggest the owner or commissioner fix the contract in the app.")
@@ -302,7 +330,9 @@ def build_league_pack(inputs: PackInputs) -> str:
         header = f"### {s.owner_name}" + (f" — {s.team_name}" if s.team_name != s.owner_name else "")
         if s.league_team_id == asker.league_team_id:
             header += " (the asker's team)"
-        block = [header, _roster_table(rows) if rows else "_no active contracts_"]
+        block = [header, _roster_table(rows, int(inputs.season or 0)) if rows else "_no active contracts_"]
+        if outlook.get(s.league_team_id):
+            block.append("Next season: " + outlook[s.league_team_id])
         dead = _dead_cap_lines(state, s.league_team_id)
         if dead:
             block.append("Cap adjustments: " + "; ".join(dead))
