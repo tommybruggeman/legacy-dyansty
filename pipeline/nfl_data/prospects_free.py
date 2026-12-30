@@ -62,6 +62,25 @@ def season_totals(plays: pd.DataFrame) -> pd.DataFrame:
     return tot
 
 
+def one_row_per_player(totals: pd.DataFrame, roster_team: dict[str, Any]) -> pd.DataFrame:
+    """Collapse a player's (player, team) rows into one.
+
+    A few plays credit a player under the other team (an interception is logged on the defense's possession), so a
+    QB gets small stray rows for opponents. Counting stats are summed over every row; team, conference and usage come
+    from his own team (the roster team, else the row with the most touches). Without this the last stray row won.
+    """
+    if totals.empty:
+        return totals
+    t = totals.copy()
+    t["_touches"] = t.targets + t.pass_att + t.rush_att
+    t["_own"] = [roster_team.get(pid) == team for pid, team in zip(t.pid, t.team)]
+    main = t.sort_values(["_own", "_touches"], ascending=False).drop_duplicates("pid").set_index("pid")
+    counts = [c for _, _, c in STAT_ROWS] + ["targets"]
+    summed = t.groupby("pid")[counts].sum()
+    main[counts] = summed.loc[main.index, counts]
+    return main.drop(columns=["_touches", "_own"]).reset_index()
+
+
 STAT_ROWS = (("passing", "ATT", "pass_att"), ("passing", "YDS", "pass_yds"), ("passing", "TD", "pass_td"), ("passing", "INT", "pass_int"),
              ("rushing", "CAR", "rush_att"), ("rushing", "YDS", "rush_yds"), ("rushing", "TD", "rush_td"),
              ("receiving", "REC", "receptions"), ("receiving", "YDS", "rec_yds"), ("receiving", "TD", "rec_td"))
@@ -77,7 +96,7 @@ def to_cfbd_inputs(totals: pd.DataFrame, roster: pd.DataFrame, draft: pd.DataFra
                     "year": None if pd.isna(r.year) else int(r.year), "height": r.height, "weight": r.weight, "recruitIds": []}
                    for r in keep.itertuples()]
     stats, usage = [], []
-    for r in totals.itertuples():
+    for r in one_row_per_player(totals, dict(zip(roster.athlete_id, roster.team))).itertuples():
         if pos.get(r.pid) not in ("QB", "RB", "WR", "TE"):
             continue
         base = {"playerId": r.pid, "player": names.get(r.pid), "position": pos[r.pid], "team": r.team, "conference": r.conference}

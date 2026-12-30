@@ -40,6 +40,23 @@ def _g(obj: Any, *names: str, default: Any = None) -> Any:
     return default
 
 
+def _recruit_by_name(matches: list[dict[str, Any]], college: Any) -> dict[str, Any] | None:
+    """A name-only recruiting match is used only when it is unique, or when the recruit committed to his current school."""
+    if len(matches) == 1:
+        return matches[0]
+    school = normalize_name(college)
+    same = [m for m in matches if school and m.get("school") == school]
+    return same[0] if len(same) == 1 else None
+
+
+def draft_eligible(season: int, class_year: int | None, rec: dict[str, Any]) -> bool | None:
+    """Eligible for the draft after this college season: three years out of high school (redshirts count), from his
+    high-school recruiting class. Without one (walk-ons, JUCO and prep-school recruits), fall back to the roster class."""
+    if rec.get("year") and rec.get("high_school", True):
+        return int(rec["year"]) <= season - 2
+    return (class_year >= 3) if class_year is not None else None
+
+
 def build_prospects(
     season: int,
     *,
@@ -99,9 +116,11 @@ def build_prospects(
         p[col] = to_float(_g(r, "stat", "value"))
 
     recruit_by_athlete: dict[str, dict[str, Any]] = {}
-    recruit_by_name: dict[str, dict[str, Any]] = {}
+    recruit_by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in recruits:
-        rec = {"stars": to_int(_g(r, "stars")), "rating": to_float(_g(r, "rating")), "rank": to_int(_g(r, "ranking")), "year": to_int(_g(r, "year"))}
+        rec = {"stars": to_int(_g(r, "stars")), "rating": to_float(_g(r, "rating")), "rank": to_int(_g(r, "ranking")), "year": to_int(_g(r, "year")),
+               "high_school": str(_g(r, "recruitType", "recruit_type", default="HighSchool")) == "HighSchool",
+               "school": normalize_name(_g(r, "committedTo", "committed_to"))}
         aid = to_text(_g(r, "athleteId", "athlete_id"))
         if aid:
             recruit_by_athlete[aid] = rec
@@ -110,7 +129,7 @@ def build_prospects(
             recruit_by_athlete.setdefault("recruit:" + rid, rec)
         nm = normalize_name(_g(r, "name"))
         if nm:
-            recruit_by_name.setdefault(nm, rec)
+            recruit_by_name[nm].append(rec)
 
     drafted: dict[str, dict[str, Any]] = {}
     for r in draft_picks:
@@ -136,7 +155,7 @@ def build_prospects(
                 rec = recruit_by_athlete.get("recruit:" + str(rid))
                 if rec:
                     break
-        rec = rec or recruit_by_name.get(normalize_name(name)) or {}
+        rec = rec or _recruit_by_name(recruit_by_name.get(normalize_name(name)) or [], p.get("college")) or {}
         d = drafted.get(pid) or drafted.get("name:" + normalize_name(name)) or {}
         class_year = p.get("class_year")
         rows.append({
@@ -148,7 +167,7 @@ def build_prospects(
             "college": p.get("college"),
             "conference": p.get("conference"),
             "class_year": class_year,
-            "draft_eligible": (class_year >= 3) if class_year is not None else None,
+            "draft_eligible": draft_eligible(season, class_year, rec),
             "height": p.get("height"),
             "weight": p.get("weight"),
             "recruit_stars": rec.get("stars"),
@@ -168,6 +187,17 @@ def build_prospects(
             "refreshed_at": stamp,
         })
     return rows
+
+
+def fetch_recruits(years: list[int]) -> list[dict[str, Any]]:
+    """High-school (and JUCO/prep) recruiting classes from CollegeFootballData, one call per year (free key)."""
+    recruits: list[dict[str, Any]] = []
+    for y in years:
+        try:
+            recruits.extend(fetch_cfbd("/recruiting/players", year=y) or [])
+        except Exception as exc:
+            print(f"[nfl_data] recruiting {y} unavailable ({type(exc).__name__})", flush=True)
+    return recruits
 
 
 def fetch_season_inputs(season: int, recruit_years: list[int]) -> dict[str, Any]:
