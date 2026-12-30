@@ -73,7 +73,7 @@ def grade(client: Any) -> float:
         if spent + 0.08 > BUDGET:
             print(f"[shadow] budget stop at ${spent:.2f}", flush=True)
             break
-        flip = random.Random(int(r["id"])).random() < 0.5
+        flip = random.Random(str(r["id"])).random() < 0.5
         a, b = (s, p) if flip else (p, s)
         try:
             verdict, usage = judge(sdk, r.get("question") or "", f"{p.get('evidence') or ''}\n{s.get('evidence') or ''}", a["text"], b["text"])

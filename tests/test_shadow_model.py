@@ -51,3 +51,21 @@ def test_report_counts_agreement_and_wins():
     assert out["all"]["same_call"] == "100%"
     assert out["all"]["judge_wins"] == {"haiku-5-5": 1}
     assert out["topic=lookup"]["answers_with_a_wrong_fact"] == {"sonnet-5-5": "0%", "haiku-5-5": "100%"}
+
+
+def test_grade_handles_uuid_ids(monkeypatch):
+    rows = [{"id": "4567b8d3-10b2-419e-8882-c7b432d51e59", "league_id": "L", "question": "q", "result": {
+        "primary": {"model": "claude-sonnet-5-5", "ok": True, "text": "A"}, "shadow": {"model": "claude-haiku-5-5", "ok": True, "text": "B"}}}]
+    updates = []
+
+    class Q(_Q):
+        def update(self, payload):
+            updates.append(payload)
+            return self
+
+    client = SimpleNamespace(table=lambda name: Q(rows))
+    monkeypatch.setattr(shadow_grade, "judge", lambda *a, **k: ({"same_call": True, "better": "tie", "accuracy_gap": "none", "why": "x"},
+                                                                 {"input_tokens": 10, "output_tokens": 5}))
+    monkeypatch.setitem(__import__("sys").modules, "anthropic", SimpleNamespace(Anthropic=lambda **k: None))
+    shadow_grade.grade(client)
+    assert updates and updates[0]["result"]["judge"]["winner"] == "tie"
