@@ -198,7 +198,7 @@ def _moves(events: Iterable[Mapping[str, Any]], fix) -> tuple[list[dict[str, Any
 def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, Any]], events: Iterable[Mapping[str, Any]],
           teams: Iterable[Mapping[str, Any]], me: str | None, lineups: Iterable[Mapping[str, Any]] = (),
           salaries: Mapping[tuple[str, int], float] | None = None, cap_per_team: float = 225.0,
-          draft_results: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
+          draft_results: Iterable[Mapping[str, Any]] = (), awards_input: Mapping[str, Any] | None = None) -> dict[str, Any]:
     teams = list(teams)
     fix = name_fixer(teams)
     events = apply_draft_results(list(events), list(draft_results), fix)
@@ -216,7 +216,7 @@ def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterab
     seasons = sorted({int(m["season"]) for m in games})
     if not seasons:
         return dict(league=league, first_season=None, seasons=[], me=me, owners={}, champions=[], alltime=[], tables={}, h2h={},
-                    records=[], rings=[], trades=[], drafts={})
+                    records=[], rings=[], trades=[], drafts={}, awards=[])
     place: dict[int, dict[str, int]] = defaultdict(dict)
     rosters: dict[int, list[dict[str, Any]]] = {}
     for r in results:
@@ -302,9 +302,17 @@ def build(*, league: str, matchups: Iterable[Mapping[str, Any]], results: Iterab
     records = sorted(records, key=lambda r: GROUP_ORDER.index(_group(r["label"])))
     for r in records:
         r["group"] = _group(r["label"])
+    awards = []
+    if awards_input is not None and lineups:
+        from api import season_awards
+        try:
+            awards = season_awards.build(games=games, place=place, tables=tables, events=events, lineups=lineups, matchups=matchups,
+                                         cap_per_team=cap_per_team, draft_results=draft_results, fix=fix, **awards_input)
+        except Exception as exc:  # awards must never take the rest of History down
+            print(f"SEASON_AWARDS_FAILED {type(exc).__name__}")
     return dict(league=league, first_season=seasons[0], seasons=list(reversed(seasons)), me=me, owners=owners, champions=champions,
                 alltime=alltime, tables={str(k): v for k, v in tables.items()}, h2h=dict(h2h), records=records,
-                rings=ring_list, trades=trades, drafts=drafts)
+                rings=ring_list, trades=trades, drafts=drafts, awards=awards)
 
 
 def _first(name: Any) -> str:
@@ -540,7 +548,7 @@ def load(client: Any, league_id: str, league_name: str, teams: list[Mapping[str,
     except Exception:  # before sql/league-history.sql is run
         results = []
     events = all_rows("league_history_events", "event_id, kind, season, week, occurred_at, owner_name, player_id, player_name, position, faab_bid, contract_salary, details",
-                      kind=["trade", "draft_pick", "waiver", "drop"])
+                      kind=["trade", "draft_pick", "waiver", "drop", "add"])
     lineups = all_rows("league_history_events", "season, week, owner_name, details", kind="lineup")
     try:
         draft_results = all_rows("league_draft_results", "season, round, slot, owner_name, player_name, player_id, position")
@@ -551,4 +559,27 @@ def load(client: Any, league_id: str, league_name: str, teams: list[Mapping[str,
     except Exception:
         cap = 225.0
     return build(league=league_name, matchups=matchups, results=results, events=events, teams=teams, me=me, lineups=lineups, cap_per_team=cap,
-                 draft_results=draft_results)
+                 draft_results=draft_results, awards_input=_awards_input(client, league_id, lineups, all_rows))
+
+
+def _awards_input(client: Any, league_id: str, lineups: list[Mapping[str, Any]], all_rows) -> dict[str, Any] | None:
+    """What History > Awards needs beyond the history rows: player names and NFL draft years (rookies), and the salary each
+    new contract signed for. Never fails History: a missing piece just leaves the awards out."""
+    try:
+        ids = sorted({str(p.get("id")) for r in lineups for p in (r.get("details") or {}).get("starters") or [] if p.get("id")})
+        names: dict[str, str] = {}
+        rookie_year: dict[str, int] = {}
+        for i in range(0, len(ids), 300):
+            for p in (client.table("nfl_players").select("sleeper_id,full_name,draft_year").in_("sleeper_id", ids[i:i + 300]).execute().data or []):
+                names[str(p["sleeper_id"])] = p.get("full_name") or ""
+                if p.get("draft_year"):
+                    rookie_year[str(p["sleeper_id"])] = int(p["draft_year"])
+        try:
+            agreements = all_rows("contract_agreements", "id, sleeper_player_id, origin, signed_season, created_at")
+            seasons = all_rows("contract_seasons", "contract_id, season, salary, obligation_status")
+        except Exception:
+            agreements, seasons = [], []
+        return dict(names=names, rookie_year=rookie_year, agreements=agreements, contract_seasons=seasons)
+    except Exception as exc:
+        print(f"SEASON_AWARDS_INPUT_FAILED {type(exc).__name__}")
+        return None

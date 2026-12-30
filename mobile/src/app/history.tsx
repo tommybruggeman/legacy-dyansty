@@ -6,10 +6,11 @@ import { Pressable } from '../components/Pressable';
 import { ErrorState, Loading } from '../components/ScreenState';
 import { Back, Screen, SwipeTabs, Title } from '../components/ui';
 import { AllTimeView, ChampionsView, MovesView, RecordsView, RivalsView, SeasonsView } from '../components/history/views';
+import { AwardsView } from '../components/history/awards';
 import { type LeagueHistory, useApi } from '../lib/api';
 import { colors } from '../lib/theme';
 
-const TABS = ['Champions', 'All-time', 'Seasons', 'Rivals', 'Records', 'Moves'] as const;
+const TABS = ['Awards', 'Champions', 'All-time', 'Seasons', 'Rivals', 'Records', 'Moves'] as const;
 type Tab = (typeof TABS)[number];
 
 // League History, opened from Settings. Every number here comes from our own tables (games, playoffs, trades,
@@ -31,6 +32,7 @@ export default function History() {
         value={tab}
         onChange={setTab}
         render={(t) => {
+          if (t === 'Awards') return <AwardsView h={data} />;
           if (t === 'Champions') return <ChampionsView h={data} />;
           if (t === 'All-time') return <AllTimeView h={data} />;
           if (t === 'Seasons') return <SeasonsView h={data} />;

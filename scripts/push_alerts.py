@@ -14,6 +14,7 @@ Producers, each safe to run again and again (every alert has a key, so it is que
   playoffs   clinched a spot; the bracket is set
   offers     trade offers in the app (sent to you, answered)
   rollover   the day the rollover completes
+  awards     the season's awards are out (the Tuesday after the final, 9 AM Mountain)
   status     any rostered player's status changes (Healthy, Questionable, Doubtful, Out, IR, PUP...), from our own
              status feed (api.player_status, refreshed at the start of every run); a starter ruled out before his
              game gets the injury alert (with the swap) instead
@@ -734,6 +735,23 @@ def sleeper_moves(lg: League) -> None:
             lg.send(alerts.sleeper_move(key=f"sleeper-lineup-nudge:{mark[len('sleeper-lineup:'):]}"), lg.roster_users(rid))
 
 
+def season_awards(lg: League) -> None:
+    """Everyone hears once when the season's awards come out: the Tuesday after the final, 9 AM Mountain, the same
+    moment History > Awards shows the season (api.season_awards.reveal_at)."""
+    from api import season_awards as sa
+    champ = (lg.client.table("league_season_results").select("owner_name").eq("league_id", lg.id).eq("season", lg.season)
+             .eq("playoff_place", 1).limit(1).execute().data or [])
+    if not champ:
+        return
+    weeks = (lg.client.table("league_matchups").select("week").eq("league_id", lg.id).eq("season", lg.season)
+             .order("week", desc=True).limit(1).execute().data or [])
+    if not weeks:
+        return
+    at = sa.reveal_at(lg.season, int(weeks[0]["week"]))
+    if at <= lg.now < at + timedelta(days=2):
+        lg.send(alerts.awards_out(season=lg.season), lg.everyone(), expires_at=at + timedelta(days=2))
+
+
 def trades_reopen(lg: League) -> None:
     """Everyone hears once that trading is open again: the Monday after the Super Bowl (Tommy, 2026-12-03)."""
     from api import trade_offers
@@ -747,6 +765,7 @@ PRODUCERS: list[tuple[str, Callable[[League], None]]] = [
     ("game day", game_day), ("results", results), ("playoffs", playoff_spots), ("waivers", waivers),
     ("deadlines", deadlines), ("cap", over_the_cap), ("rollover", rollover), ("offers", trade_offers),
     ("shotgun", shotgun), ("status", status_alerts), ("sleeper moves", sleeper_moves), ("trades reopen", trades_reopen),
+    ("awards", season_awards),
 ]
 
 
