@@ -82,6 +82,19 @@ def take_question(user_id: str, today: date | None = None, client: Any = None) -
     return True
 
 
+def with_outlook(client: Any, league_id: str, season: int, state: dict[str, Any]) -> dict[str, Any]:
+    """The team state plus each contract's future under this league's rules. Never fails the read."""
+    try:
+        from api.teams import rookie_deals
+        from league_ai.contract_outlook import annotate
+
+        rules = load_league_rules(client, league_id) or {}
+        return annotate(state, rookie_deals(client, league_id), int(season), int(rules.get("rookie_option_years") or 1))
+    except Exception as exc:
+        print(f"APP_CONTRACT_OUTLOOK_ERROR {type(exc).__name__}", flush=True)
+        return state
+
+
 class Session:
     """One owner's view of the league for a request, with the slow reads cached."""
 
@@ -93,8 +106,11 @@ class Session:
         o = owner
         # League-wide reads are the same for every owner; RLS lets every member read them.
         # Sleeper-rostered players without a contract this season are added (at $0, flagged) so the GM sees whole rosters
+        # signed_thru / rookie option / next_season on every contract (league_ai.contract_outlook), so the GM reads future
+        # rosters from the league's own rules instead of guessing from "years left"
         self.state = lambda: _cached(("state", o.league_id, o.season), 300,
-                                     lambda: fill_from_sleeper(client, load_team_state(client, o.league_id, o.season), sleeper_league_id, o.league_id))
+                                     lambda: with_outlook(client, o.league_id, o.season,
+                                                          fill_from_sleeper(client, load_team_state(client, o.league_id, o.season), sleeper_league_id, o.league_id)))
         self.rules = lambda: _cached(("rules", o.league_id), 300, lambda: load_league_rules(client, o.league_id))
         self.positions = lambda: _cached(("positions", o.league_id), 1800, lambda: runtime.roster_positions(client, o.league_id, sleeper_league_id))
         # our game week flips within ~20 s of a week's last whistle (api.game_week), so this stays short

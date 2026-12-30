@@ -74,6 +74,7 @@ TOOL_STATUS = {
     "get_team_news": "Reading the latest game and postgame news",
     "get_week_scoreboard": "Checking the live scoreboard",
     "read_screenshot": "Reading your screenshot",
+    "query_league_data": "Digging through the game-by-game data",
 }
 
 
@@ -378,7 +379,26 @@ def chat_tools(client: Any, owner: Owner, *, state: Mapping[str, Any], rules: Ma
     return build_registry(client, league_state=state, salary_cap=rules.get("salary_cap", 225), dead_cap_pct=float(rules.get("default_dead_cap_pct", 50) or 50),
                           week_projection=week_projection,
                           extra=[*history_tools(client, owner.league_id), *owner.memory(client).tools(), *ledger.tools(), *finder,
-                                 *outside_league_tools(client, league.get("sleeper_league_id")), *team_news_tools(client), *(extra or [])])
+                                 *outside_league_tools(client, league.get("sleeper_league_id")), *team_news_tools(client),
+                                 league_data_tool(client, owner, state, rules), *(extra or [])])
+
+
+def league_data_tool(client: Any, owner: Owner, state: Mapping[str, Any], rules: Mapping[str, Any]) -> Any:
+    """query_league_data: the GM's own read-only SQL over our public tables (league_ai.data_query)."""
+    from league_ai.contract_outlook import annotate
+    from league_ai.data_query import LeagueData, query_tool
+    from league_ai.league_points import league_scoring
+
+    if not any("signed_thru" in r for r in state.get("roster") or []):
+        try:   # the app and website already annotate; older callers get it here
+            from api.teams import rookie_deals
+
+            state = annotate(state, rookie_deals(client, owner.league_id), int(owner.season), int(rules.get("rookie_option_years") or 1))
+        except Exception:
+            state = annotate(state, {}, int(owner.season), int(rules.get("rookie_option_years") or 1))
+    return query_tool(LeagueData(client, league_id=owner.league_id, season=owner.season, state=lambda: state,
+                                 salary_cap=float(rules.get("salary_cap", 225) or 225),
+                                 scoring=lambda: league_scoring(client, owner.league_id)))
 
 
 @dataclass

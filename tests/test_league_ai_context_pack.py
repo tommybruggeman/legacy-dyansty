@@ -80,9 +80,9 @@ class PackTests(unittest.TestCase):
 
     def test_roster_rows_show_designations_and_years(self):
         pack = build_league_pack(self.inputs)
-        self.assertIn("| Taxi Rookie | WR | $4 | 3 | rookie | TAXI rookie |", pack)
-        self.assertIn("| Hurt Guy | TE | $5 | 1 | veteran | IR |", pack)
-        self.assertIn("| Josh Allen | QB | $60 | 2 | veteran |  |", pack)
+        self.assertIn("| Taxi Rookie | WR | $4 | 3 | 2028 | rookie | TAXI rookie |", pack)
+        self.assertIn("| Hurt Guy | TE | $5 | 1 | 2026 | veteran | IR |", pack)
+        self.assertIn("| Josh Allen | QB | $60 | 2 | 2027 | veteran |  |", pack)
 
     def test_picks_group_by_owner_with_via(self):
         pack = build_league_pack(self.inputs)
