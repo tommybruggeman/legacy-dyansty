@@ -548,6 +548,19 @@ def settle_move(session: Session, conversation_id: str, move_id: str, action: st
     return gm_moves.public(done)
 
 
+def shadow_tools(session: Session, fo: dict[str, Any] | None, question: str, conversation_id: Callable[[], str | None],
+                 state: dict[str, Any] | None = None) -> Callable[[], Any]:
+    """A builder for the side-by-side model test's own tool registry (league_ai.shadow_model). Building GM tools swaps
+    the session's move tray, so the real answer's tray is put back."""
+    def build() -> Any:
+        tray = session.moves
+        try:
+            return gm_tools(session, fo, question=lambda: question, conversation_id=conversation_id, state=state)[0]
+        finally:
+            session.moves = tray
+    return build
+
+
 def after_answer(session: Session, seen: Any, *, conversation_id: str | None, question: str, answer: str) -> None:
     o = session.owner
     odds_trial.maybe_run(session.client, league_id=o.league_id, user_id=o.user_id, conversation_id=conversation_id, question=question,
@@ -572,7 +585,7 @@ def ask(session: Session, question: str, conversation_id: str | None, on_event: 
         print(f"APP_FRONT_OFFICE_ERROR {type(exc).__name__}: {exc}", flush=True)
         fo = None
     tools, seen = gm_tools(session, fo, question=lambda: question, conversation_id=lambda: conversation_id)
-    turn = runtime.chat_turn(client, o, question=question, history=history, conversation_id=conversation_id, pack=session.pack(), tools=tools,
+    turn = runtime.chat_turn(client, o, shadow_tools=shadow_tools(session, fo, question, lambda: conversation_id), question=question, history=history, conversation_id=conversation_id, pack=session.pack(), tools=tools,
                              on_event=on_event, week_context=live_context(session, fo, week_context(fo, o.owner_name)), **({"inbox": inbox} if inbox else {}),
                              **({"images": images} if images else {}), assistant_extra=lambda: _saved_moves(session))
     if turn.result.ok:
