@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from league_ai import shadow_model, shadow_grade
 
 
-def test_enabled_until_end_of_2026(monkeypatch):
+def test_enabled_through_jan_20_2027(monkeypatch):
     monkeypatch.delenv("LEAGUE_AI_SHADOW", raising=False)
-    assert shadow_model.enabled(datetime(2026, 12, 20, tzinfo=timezone.utc))
-    assert not shadow_model.enabled(datetime(2027, 1, 2, tzinfo=timezone.utc))
+    assert shadow_model.enabled(datetime(2027, 1, 15, tzinfo=timezone.utc))
+    assert not shadow_model.enabled(datetime(2027, 1, 22, tzinfo=timezone.utc))
     monkeypatch.setenv("LEAGUE_AI_SHADOW", "off")
     assert not shadow_model.enabled(datetime(2026, 12, 20, tzinfo=timezone.utc))
 

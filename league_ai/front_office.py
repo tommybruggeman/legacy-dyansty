@@ -13,7 +13,8 @@ import requests
 from league_ai.client import ClaudeClient
 from league_ai.config import LeagueAIConfig, load_config
 from league_ai.context_pack import team_summaries
-from league_ai.nfl_data import matchup_note, team_code, total_multiplier
+from league_ai import news_timeline
+from league_ai.nfl_data import matchup_note, season_games, team_code, total_multiplier
 from league_ai.power import PlayerStrength, TeamPower, compute_power, player_strength
 from league_ai.prompt import SYSTEM_PROMPT
 from league_ai.tools import ToolRegistry
@@ -177,8 +178,9 @@ def build_player_strengths(client: Any, state: Mapping[str, Any], season: int) -
         except Exception:
             pass
         try:
+            # ESPN's injury table only fills gaps: our live status feed (nfl_players.injury_status, every minute) is newer
             for r in client.table("nfl_injuries").select("sleeper_id, status").in_("sleeper_id", chunk).execute().data or []:
-                if r.get("status"):
+                if r.get("status") and str(r["sleeper_id"]) not in injuries:
                     injuries[str(r["sleeper_id"])] = str(r["status"])
         except Exception:
             pass
@@ -334,6 +336,28 @@ FACTS:
 {facts}"""
 
 
+def _news_labels(client: Any, rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """sleeper_id -> the return timeline in the latest news ("Aiming for Week 16"), for injured rows from nfl_injuries."""
+    rows = [r for r in rows if (r.get("short_comment") or r.get("long_comment")) and news_timeline.is_hurt(r.get("status"))]
+    if not rows:
+        return {}
+    try:
+        teams = {str(r["sleeper_id"]): r.get("team") for r in client.table("nfl_players").select("sleeper_id, team").in_("sleeper_id", [str(r["sleeper_id"]) for r in rows]).execute().data or []}
+        today = date.today()
+        games = season_games(client, today.year if today.month >= 3 else today.year - 1)
+    except Exception:
+        return {}
+    out: dict[str, str] = {}
+    for r in rows:
+        try:
+            news = news_timeline.read(r.get("short_comment"), r.get("long_comment"), r.get("reported_at"), games, teams.get(str(r["sleeper_id"])), code=team_code)
+        except Exception:
+            news = None
+        if news:
+            out[str(r["sleeper_id"])] = news["label"]
+    return out
+
+
 def brief_facts(client: Any, *, state: Mapping[str, Any], team_id: str, owner: str, opponent: dict[str, Any] | None, h2h: dict[str, Any] | None, standings: list[dict[str, Any]], weakest_slot: str | None, salary_cap: float,
                 on_bye: list[str] | None = None, matchups: list[str] | None = None) -> str:
     """Pre-gathered facts so the brief needs no tool calls: roster injuries, opponent line, free agents at the weak spot, cap."""
@@ -341,20 +365,23 @@ def brief_facts(client: Any, *, state: Mapping[str, Any], team_id: str, owner: s
     ids = [str(r.get("sleeper_player_id") or r.get("player_id") or "") for r in roster]
     lines: list[str] = []
     try:
-        inj = client.table("nfl_injuries").select("sleeper_id, player_name, status, injury_type, side, return_date, short_comment").in_("sleeper_id", ids).execute().data or []
+        inj = client.table("nfl_injuries").select("sleeper_id, player_name, status, injury_type, side, return_date, short_comment, long_comment, reported_at").in_("sleeper_id", ids).execute().data or []
     except Exception:
         inj = []
+    news = _news_labels(client, inj)
     try:
         sl = client.table("nfl_players").select("sleeper_id, full_name, injury_status, injury_body_part").in_("sleeper_id", ids).execute().data or []
     except Exception:
         sl = []
     seen = set()
+    live = {str(r["sleeper_id"]): r.get("injury_status") for r in sl if r.get("injury_status")}
     for r in inj:
         seen.add(r["sleeper_id"])
-        lines.append(f"- INJURY {r.get('player_name')}: {r.get('status')} · {r.get('side') or ''} {r.get('injury_type') or ''} · est. return {r.get('return_date') or 'unknown'} · {r.get('short_comment') or ''}")
+        status = live.get(str(r["sleeper_id"])) or r.get("status")   # our live feed beats ESPN's few-times-a-day table
+        lines.append(f"- INJURY {r.get('player_name')}: {status} · {r.get('side') or ''} {r.get('injury_type') or ''} · est. return {r.get('return_date') or 'unknown'}{' · latest news: ' + news[str(r['sleeper_id'])] if str(r['sleeper_id']) in news else ''} · {r.get('short_comment') or ''}")
     for r in sl:
         if r.get("injury_status") and r["sleeper_id"] not in seen:
-            lines.append(f"- INJURY {r.get('full_name')}: {r.get('injury_status')} ({r.get('injury_body_part') or 'unspecified'}), Sleeper only")
+            lines.append(f"- INJURY {r.get('full_name')}: {r.get('injury_status')} ({r.get('injury_body_part') or 'unspecified'})")
     if not any(l.startswith("- INJURY") for l in lines):
         lines.append("- INJURY none reported on this roster")
     if on_bye:
@@ -486,10 +513,21 @@ def data_brief(client: Any, *, state: Mapping[str, Any], team_id: str, owner: st
     seen: set[str] = set()
     rank = {"out": 0, "injured reserve": 0, "ir": 0, "pup": 0, "doubtful": 1, "questionable": 2}
     try:
-        for r in client.table("nfl_injuries").select("sleeper_id, player_name, status, injury_type, side, return_date").in_("sleeper_id", ids).execute().data or []:
+        live = {str(r["sleeper_id"]): r["injury_status"] for r in client.table("nfl_players").select("sleeper_id, injury_status").in_("sleeper_id", ids).execute().data or []
+                if r.get("injury_status")}
+    except Exception:
+        live = {}
+    try:
+        inj = client.table("nfl_injuries").select("sleeper_id, player_name, status, injury_type, side, return_date, short_comment, long_comment, reported_at").in_("sleeper_id", ids).execute().data or []
+        news = _news_labels(client, inj)
+        for r in inj:
             seen.add(str(r["sleeper_id"]))
+            r["status"] = live.get(str(r["sleeper_id"])) or r.get("status")   # our live feed beats ESPN's few-times-a-day table
             bits = [r.get("status") or "", " ".join(x for x in [r.get("side"), r.get("injury_type")] if x).strip().lower()]
-            if r.get("return_date"):
+            if str(r["sleeper_id"]) in news:   # the coach / reporter timeline is newer than ESPN's date
+                label = news[str(r["sleeper_id"])]
+                bits.append(label[:1].lower() + label[1:])
+            elif r.get("return_date"):
                 bits.append(f"est. {_short_date(r['return_date'])}")
             items.append({"player": r.get("player_name") or "", "status": " · ".join(b for b in bits if b), "_rank": rank.get(str(r.get("status") or "").lower(), 3)})
     except Exception:

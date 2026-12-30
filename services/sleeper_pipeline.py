@@ -334,7 +334,11 @@ class SleeperSyncRunner:
                 .eq("id", self.league_id).execute().data or [])
         if len(rows) != 1:
             raise ValueError("canonical league is missing or ambiguous")
-        value = "".join(ch for ch in str(rows[0].get("sleeper_league_id") or "") if ch.isdigit())
+        raw = str(rows[0].get("sleeper_league_id") or "")
+        import league_source
+        if league_source.is_outside(raw):
+            return raw  # an ESPN league: its moves come through the same Sleeper-shaped reads (league_source)
+        value = "".join(ch for ch in raw if ch.isdigit())
         if not value:
             raise ValueError("league has no Sleeper league id configured")
         return value

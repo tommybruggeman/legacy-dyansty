@@ -5,6 +5,7 @@ from typing import Any
 
 import pandas as pd
 
+import league_source
 from api import playoffs, sleeper
 from season_engine import SeasonResolver
 from services.app_context import _aggregate_standings, _standings_rank, as_number, STANDINGS_SORT
@@ -22,6 +23,8 @@ def sleeper_league_id(client: Any, league_id: str) -> str:
     season = SeasonResolver(client).get_active_season(league_id)
     if not season.sleeper_league_id:
         raise LookupError("The active season isn't linked to a Sleeper league yet.")
+    if league_source.is_outside(season.sleeper_league_id):  # a private ESPN league: its cookies, for members only
+        league_source.load_cookies_as_member(client, league_id, season.sleeper_league_id)
     return season.sleeper_league_id
 
 

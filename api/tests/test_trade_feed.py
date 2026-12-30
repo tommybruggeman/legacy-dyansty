@@ -57,3 +57,22 @@ def test_market_share_skips_drafted_picks():
 def test_season_leagues_walks_back():
     leagues = {"new": {"season": "2026", "previous_league_id": "old"}, "old": {"season": "2025", "previous_league_id": None}}
     assert trade_feed.season_leagues("new", lambda path, ttl=0: leagues.get(path.split("/")[1])) == {2026: "new", 2025: "old"}
+
+
+def test_future_cap_from_sleeper_trade_reads_carryover_rows_by_transaction_id():
+    trades = [{"id": "1234567890", "season": 2026, "sides": [{"owner": "Alex", "team_id": "A"}, {"owner": "Jules", "team_id": "B"}]},
+              {"id": "app-x", "season": 2026, "sides": [{"owner": "Alex", "team_id": "A", "cap_years": []}]}]
+    rows = [
+        {"adjustment_type": "trade_carryover", "season": 2027, "amount": 3, "league_team_id": "A", "owner_name": "Alex",
+         "note": "Sends $3 of 2027 cap space to Jules in Sleeper trade 1234567890"},
+        {"adjustment_type": "trade_carryover", "season": 2027, "amount": -3, "league_team_id": "B", "owner_name": "Jules",
+         "note": "Receives $3 of 2027 cap space from Alex in Sleeper trade 1234567890"},
+        # this season's FAAB already shows from Sleeper, and another trade's id must not match
+        {"adjustment_type": "trade_carryover", "season": 2026, "amount": 4, "league_team_id": "A", "note": "via Sleeper trade 1234567890"},
+        {"adjustment_type": "trade_carryover", "season": 2027, "amount": 9, "league_team_id": "A", "note": "Sleeper trade 12345678901"},
+    ]
+    trade_feed.add_future_cap(trades, rows)
+    alex, jules = trades[0]["sides"]
+    assert alex["cap_years"] == [{"season": 2027, "amount": -3.0}]
+    assert jules["cap_years"] == [{"season": 2027, "amount": 3.0}]
+    assert trades[1]["sides"][0]["cap_years"] == []

@@ -182,7 +182,7 @@ function Half({ p, vs, side, onScore, bench, held, first }: { p?: BoxPlayer; vs?
   );
 }
 
-const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'O', ir: 'IR', pup: 'P', sus: 'S' };
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'O', ir: 'IR', pup: 'P', sus: 'S', away: 'AWAY', retired: 'RET' };
 
 // ESPN style: "@MIN 13-6 10:19 4th" live, "@BAL 33-10 Final" after, "@BAL Sun 11:00 AM" before, or BYE.
 // "@" is an away game; a home game is just the opponent.

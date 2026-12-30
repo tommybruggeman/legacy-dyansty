@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { PlayerPage } from '../../lib/api';
 import { colors } from '../../lib/theme';
@@ -32,7 +32,7 @@ function tone(pct: number): string {
 
 function statusColor(status: string): string {
   const s = status.toLowerCase();
-  return s === 'questionable' ? AMBER : s === 'out' || s === 'doubtful' || s === 'ir' ? RED : colors.text;
+  return s === 'questionable' ? AMBER : s === 'out' || s === 'doubtful' || s === 'ir' || s === 'away' || s === 'retired' ? RED : colors.text;
 }
 
 function Trio({ label, value, sub, color }: { label: string; value: string; sub: string; color?: string }) {
@@ -85,6 +85,27 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+// Away (headlines say he's stepping away / retiring) or Retired: what's been reported and whether it's official.
+function AwayBlock({ away }: { away: NonNullable<Health['away']> }) {
+  const retired = away.status === 'Retired';
+  return (
+    <View style={[styles.verdict, { borderColor: RED + '66', backgroundColor: RED + '14', flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}>
+      <Text style={styles.verdictTitle}>{retired ? 'Retired' : 'Reported stepping away'}</Text>
+      <Text style={styles.note}>
+        {retired
+          ? "He's on the NFL's retired list. He won't play."
+          : `Headlines say he's stepping away from football${away.since ? ` (since ${shortDate(away.since)})` : ''}. Not official until his team makes a roster move. Don't count on him.`}
+      </Text>
+      {away.headlines.map((n, i) => (
+        <Pressable key={`${n.url ?? n.title}-${i}`} onPress={n.url ? () => Linking.openURL(n.url!) : undefined} style={styles.quote}>
+          <Text style={styles.quoteText}>{n.title}</Text>
+          <Text style={styles.quoteSrc}>{n.source}{shortDate(n.at) ? ` · ${shortDate(n.at)}` : ''}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export function InjuryReport({ h }: { h: Health }) {
   const r = h.report ?? null;
   const week = h.this_week;
@@ -92,6 +113,7 @@ export function InjuryReport({ h }: { h: Health }) {
   const injury = [h.detail, r?.detail && r.detail.toLowerCase() !== (h.detail ?? '').toLowerCase() ? r.detail : null].filter(Boolean).join(' · ');
   const est = r?.estimate?.past_usual ? 'Past the usual time out' : weeks(r?.estimate?.weeks);
   const call = h.call ?? null;
+  const news = h.news_return ?? null;
   const summaryText = h.summary?.text ?? r?.news?.text ?? h.update;
   const summaryDate = shortDate(h.summary?.date ?? r?.news?.date);
 
@@ -101,6 +123,8 @@ export function InjuryReport({ h }: { h: Health }) {
         <Text style={styles.title}>Injury report</Text>
         <Text style={[styles.pill, h.healthy ? styles.pillOk : styles.pillOut]}>{h.healthy ? 'HEALTHY' : h.status.toUpperCase()}</Text>
       </View>
+      {h.away ? <AwayBlock away={h.away} /> : null}
+
       {week && !h.healthy ? <Text style={styles.meta}>Week {week.week} report{week.game_status ? ` · ${week.game_status}` : ''}</Text> : null}
 
       <WeekTrack h={h} />
@@ -169,8 +193,22 @@ export function InjuryReport({ h }: { h: Health }) {
               {h.estimate ? <Text style={styles.note}>{h.estimate.text}</Text> : null}
             </Row>
           ) : null}
+          {news ? (
+            <Row label="Latest news">
+              <Text style={[styles.value, styles.strong]}>
+                {news.label}
+                {news.game ? <Text style={styles.value}>{` · ${news.game.home ? 'vs' : '@'} ${news.game.opp}${shortDate(news.game.date) ? `, ${shortDate(news.game.date)}` : ''}`}</Text> : null}
+              </Text>
+              <Text style={styles.note}>
+                {[news.not_weeks?.length ? `Not Week ${news.not_weeks.join(' or ')}` : null, `${news.source}${shortDate(news.as_of) ? ` · ${shortDate(news.as_of)}` : ''}`].filter(Boolean).join(' · ')}
+              </Text>
+            </Row>
+          ) : null}
           {h.return ? (
-            <Row label="ESPN estimate"><Text style={styles.value}>Back {shortDate(h.return) ?? h.return}</Text></Row>
+            <Row label="ESPN estimate">
+              <Text style={styles.value}>Back {shortDate(h.return) ?? h.return}</Text>
+              {news && news.kind !== 'season' ? <Text style={styles.note}>ESPN's date moves slower than the news</Text> : null}
+            </Row>
           ) : null}
         </View>
       )}

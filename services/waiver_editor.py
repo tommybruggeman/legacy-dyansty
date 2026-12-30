@@ -1,4 +1,4 @@
-"""Website pickups and drops: the same bids, Sunday adds and drops the iOS app makes, through the same database calls.
+"""Website pickups and drops: the same bids, Sunday/Monday adds and drops the iOS app makes, through the same database calls.
 
 Only shows while the league's switch (league_app_transactions.enabled) is on. Wording and rules come from
 api.waivers so the website and the app say the same thing.
@@ -42,8 +42,10 @@ def render_waiver_card(client: Any, *, league_id: str, team_id: str, season: int
         return
     players = list(players)
     free = [p for p in players if not p.get("team_id")]
-    mine = [p for p in players if p.get("is_mine") and not p.get("designation")]
-    label = lambda p: f"{p['name']} ({p.get('pos') or '?'}, {p.get('nfl_team') or 'FA'})"
+    # IR and taxi players can be dropped with an add too, as long as the roster stays within its limit (Tommy, 2026-12-20);
+    # they don't hold a roster spot, so the server still says "roster full" if the roster has no room.
+    mine = sorted((p for p in players if p.get("is_mine")), key=lambda p: bool(p.get("designation")))
+    label = lambda p: f"{p['name']} ({p.get('pos') or '?'}, {p.get('nfl_team') or 'FA'})" + (f" · {str(p['designation']).upper()}" if p.get("designation") else "")
     now = datetime.now(timezone.utc)
     left = cap_left(client, league_id, team_id, season)
     cap = teams.salary_cap(client, league_id)
@@ -51,7 +53,7 @@ def render_waiver_card(client: Any, *, league_id: str, team_id: str, season: int
 
     with st.container(border=True, key="fa_waiver_card"):
         st.markdown("### Pickups")
-        st.caption(f"{waivers.usd(left) if left >= 0 else '-' + waivers.usd(-left)} cap space left (bids come out of it). " + ("Sunday free agency is open: adds go through now at $1."
+        st.caption(f"{waivers.usd(left) if left >= 0 else '-' + waivers.usd(-left)} cap space left (bids come out of it). " + ("Free agency is open (Sunday and Monday): adds go through now at $1."
                                                 if open_now else f"Bids run {waivers.run_label(waivers.next_run(now))}. Highest bid wins; a tie goes to the earlier bid."))
         target = st.selectbox("Free agent", [None] + free, format_func=lambda p: "Choose a player" if p is None else label(p), key="waiver_target")
         drop = st.selectbox("Drop (optional)", [None] + mine, format_func=lambda p: "Nobody" if p is None else label(p), key="waiver_drop")

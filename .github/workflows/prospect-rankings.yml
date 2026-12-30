@@ -27,7 +27,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install dependencies
-        run: pip install supabase anthropic
+        run: pip install supabase anthropic requests
 
       - name: Write and save this week's rankings
         env:

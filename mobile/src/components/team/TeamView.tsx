@@ -209,7 +209,7 @@ function UnderlineTabs({ value, onChange }: { value: (typeof TABS)[number]; onCh
 }
 
 // Short injury labels so the tag doesn't crowd the name.
-const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS' };
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS', away: 'AWAY', retired: 'RET' };
 
 function Face({ p, label, hurt }: { p: Player; label: string; hurt?: boolean }) {
   return <PlayerFace name={p.name} team={p.nfl_team} pos={label} hurt={hurt} />;
@@ -350,7 +350,7 @@ function Points({ p, w, out }: { p: Player; w?: WeekPlayer; out?: boolean }) {
 }
 
 // Injury tags that mean he won't play at all.
-const ruledOutTag = (tag: string | null) => tag === 'OUT' || tag === 'IR' || tag === 'SUS' || tag === 'PUP';
+const ruledOutTag = (tag: string | null) => tag === 'OUT' || tag === 'IR' || tag === 'SUS' || tag === 'PUP' || tag === 'AWAY' || tag === 'RET';
 
 // "$48 · thru 2027" (or "No contract"), the salary in white (Tommy, 2026-11-20). Nest it inside a styled Text.
 function contractText(p: Player, season: number) {

@@ -1,4 +1,4 @@
-"""Side-by-side model test on real GM questions (Tommy, 2026-12-11, runs until the end of 2026).
+"""Side-by-side model test on real GM questions (Tommy, 2026-12-11; restarted 2026-12-29 to run through Jan 20, 2027).
 
 Every time an owner asks the Assistant GM, the same question (same history, league pack and tools) is also answered
 by SHADOW_MODEL (Haiku) in the background. The owner only ever sees the normal answer. The shadow run can't change
@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 
 EXPERIMENT = "shadow_haiku_v1"
 SHADOW_MODEL = os.getenv("LEAGUE_AI_SHADOW_MODEL", "claude-haiku-5-5")
-SHADOW_UNTIL = os.getenv("LEAGUE_AI_SHADOW_UNTIL", "2027-01-01T08:00:00+00:00")  # midnight Pacific, Jan 1
+SHADOW_UNTIL = os.getenv("LEAGUE_AI_SHADOW_UNTIL", "2027-01-21T08:00:00+00:00")  # end of Wed Jan 20, 2027 Pacific (3 weeks)
 WRITE_TOOLS = ("remember", "forget", "record_trade_response", "log_prediction")
 EVIDENCE_CHARS = 20000
 WAIT_SECONDS = 4.0  # how long the owner's turn waits for the shadow to save, at most (usually it's long done)

@@ -163,6 +163,11 @@ def _drop_charges(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [r for r in rows if r.get("adjustment_type") == "dropped_player_charge"]
 
 
+def trade_cap_rows(states: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Every season's trade_carryover cap rows from the seasons' team state (api/teams.seasons_state), for the trade cards."""
+    return [r for st in states for r in st.get("cap_adjustments", []) or [] if r.get("adjustment_type") == "trade_carryover"]
+
+
 def _charge_keys(r: Mapping[str, Any]) -> set[str]:
     return {str(r.get("sleeper_player_id") or r.get("player_id") or ""), str(r.get("player_name") or "").casefold()} - {""}
 
@@ -242,15 +247,21 @@ def app_trade_cards(rows: Iterable[Mapping[str, Any]], season: int, week: int, o
             got = [i for i in r.get("players") or [] if str(i.get("to_league_team_id")) == team]
             gave = [i for i in r.get("players") or [] if str(i.get("from_league_team_id")) == team]
             pay = lambda i: float((contracts.get(str(i.get("player_id"))) or {}).get("salary") or 0)  # noqa: E731
-            cap_in = sum(float(c.get("amount") or 0) for c in r.get("cap") or [] if str(c.get("to_league_team_id")) == team)
-            cap_out = sum(float(c.get("amount") or 0) for c in r.get("cap") or [] if str(c.get("from_league_team_id")) == team)
+            def cap_for(year: int | None) -> float:  # cap space received minus sent; items without a season are this season's
+                got_cap = sum(float(c.get("amount") or 0) for c in r.get("cap") or []
+                              if str(c.get("to_league_team_id")) == team and int(c.get("season") or season) == (year or season))
+                sent_cap = sum(float(c.get("amount") or 0) for c in r.get("cap") or []
+                               if str(c.get("from_league_team_id")) == team and int(c.get("season") or season) == (year or season))
+                return round(got_cap - sent_cap, 2)
+            later = sorted({int(c["season"]) for c in r.get("cap") or [] if c.get("season") and int(c["season"]) > season})
             sides.append({
                 "owner": owner_of.get(team, "Another team"),
                 "players": [{"player_id": str(i.get("player_id")), "name": i.get("name") or "Player", "pos": "",
                              "salary": pay(i) or None, "years": (contracts.get(str(i.get("player_id"))) or {}).get("years")} for i in got],
                 "picks": [{"label": str(i.get("label") or "Pick"), "original_owner": None}
                           for i in r.get("picks") or [] if str(i.get("to_league_team_id")) == team],
-                "faab": round(cap_in - cap_out, 2),
+                "faab": cap_for(None),
+                "cap_years": [{"season": y, "amount": cap_for(y)} for y in later if cap_for(y)],
                 "cap_change": round(sum(pay(i) for i in got) - sum(pay(i) for i in gave), 2),
             })
         at = str(r.get("decided_at") or "")
@@ -267,7 +278,8 @@ def app_trades(client: Any, league_id: str, season: int, week: int, league_teams
 
 
 def feed(client: Any, league_id: str, sleeper_id: str, current: tuple[int, int], league_teams: list[Mapping[str, Any]],
-         contracts: Mapping[str, Mapping[str, Any]], *, week: int, dead_cap: Mapping[tuple[str, str], Mapping[str, Any]] | None = None) -> dict[str, Any]:
+         contracts: Mapping[str, Mapping[str, Any]], *, week: int, dead_cap: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+         cap_rows: Iterable[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Everything, newest first: {items, seasons}. current = (season, last finished week); week = this NFL week."""
     from api import teams
 
@@ -296,6 +308,7 @@ def feed(client: Any, league_id: str, sleeper_id: str, current: tuple[int, int],
         except Exception as exc:
             print(f"ACTIVITY_APP_TRADES_ERROR {type(exc).__name__}", flush=True)
     trade_feed.enrich(client, trades, sleeper_id, current, team_ids)
+    trade_feed.add_future_cap(trades, cap_rows or [])
     items = trades + moves(rows) + drafts(rows)
     info = teams.player_info(client, {p["player_id"] for i in items if i["kind"] != "trade" for p in i.get("adds", []) + i.get("drops", []) + i.get("picks", [])})
     for i in items:

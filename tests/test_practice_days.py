@@ -168,6 +168,13 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(h["this_week"]["days"], [{"day": "Wed", "practice": "Limited"}])
         self.assertIsNone(h["this_week"]["game_status"])  # last week's Out doesn't carry over
 
+    def test_old_report_is_dropped_for_long_term_injury(self):
+        # On IR since week 6: his last weekly report is week 5 and must not show in week 15.
+        from api.player import health
+        weekly = [{"season": 2026, "week": 5, "practice_status": "Limited Participation in Practice", "report_status": "Questionable", "report_injury": "Hamstring"}]
+        self.assertIsNone(health({"injury_status": "IR"}, None, weekly, [], 2026, None, [], 15)["this_week"])
+        self.assertEqual(health({"injury_status": "Questionable"}, None, weekly, [], 2026, None, [], 6)["this_week"]["week"], 5)
+
 
 class NewsSummaryTests(unittest.TestCase):
     def test_newest_headline_leads(self):

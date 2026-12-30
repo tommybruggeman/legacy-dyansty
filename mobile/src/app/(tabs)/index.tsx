@@ -573,6 +573,7 @@ function Playoffs({ data }: { data: HomeData }) {
   const mine = data.players?.me ?? [];
   const pg = data.playoff_game;
   const tuesday = data.weekday === 1 && !!data.recap?.game?.me;
+  const prospects = data.weekday != null && data.weekday >= 1 && data.weekday <= 5;
   return (
     <>
       {tuesday ? <RecapHero data={data} /> : pg ? <PlayoffHero data={data} pg={pg} /> : data.playoff_bye ? <ByeHero data={data} /> : null}
@@ -583,10 +584,11 @@ function Playoffs({ data }: { data: HomeData }) {
       {/* Shotgun watch stays live all through the playoffs: every team still scores and last place still shotguns. */}
       {data.draft_board ? <DraftBoard board={data.draft_board} /> : null}
       {/* Prospect Power Rankings come out Tuesday; the card shows Tuesday through Saturday, off the game days. */}
-      {data.weekday != null && data.weekday >= 1 && data.weekday <= 5 ? <ProspectCard /> : null}
+      {prospects ? <ProspectCard /> : null}
       {data.bottom ? <GameDayBottom bottom={data.bottom} week={data.week} /> : null}
       <AskBar placeholder="Who should I start this week?" />
-      {!pg && data.standings?.length ? <Standings rows={data.standings} playoffTeams={data.playoff_teams} /> : null}
+      {/* No standings in the playoffs (Tommy, 2026-12-16): a team with no game this week gets the Prospect Power Rankings there instead. */}
+      {!pg && !prospects ? <ProspectCard /> : null}
     </>
   );
 }
@@ -713,7 +715,10 @@ function ByeHero({ data }: { data: HomeData }) {
   const them = b.them ? firstName(b.them.name) : 'Bye';
   const next = b.next_week ? (b.next_vs ? `Week ${b.next_week}: you play ${firstName(b.next_vs)}`
     : b.feeder?.names.length === 2 ? `Week ${b.next_week}: you play the ${b.feeder.names.map(firstName).join('–')} ${b.feeder.kind === 'w' ? 'winner' : 'loser'}` : '') : '';
+  // Tap to see both lineups side by side, like any game (Tommy, 2026-12-20).
+  const open = b.matchup_id != null ? () => router.push(`/game/${data.week}/${b.matchup_id}`) : undefined;
   return (
+    <Pressable onPress={open} disabled={!open}>
     <Card gold>
       <Eyebrow right={<LivePill data={data} />} chip={`WK ${data.week}`}>{`BYE · WITH ${them.toUpperCase()}`}</Eyebrow>
       <View style={styles.vs}>
@@ -727,6 +732,7 @@ function ByeHero({ data }: { data: HomeData }) {
       </View>
       <Text style={styles.heroNote}>{pre ? 'Set your lineup: your score still counts for Shotgun Watch' : 'Your score counts for Shotgun Watch'}{next ? `\n${next}` : ''}</Text>
     </Card>
+    </Pressable>
   );
 }
 

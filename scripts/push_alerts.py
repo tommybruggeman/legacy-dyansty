@@ -40,7 +40,7 @@ from api import alerts, apns, home, league, lineups, player_status, playoffs  # 
 
 SEEDED = "alerts-seeded"
 OUT = {"out"}
-OFF_ROSTER = {"ir": "on IR", "sus": "suspended", "pup": "on PUP", "nfi": "on NFI", "na": "not active"}
+OFF_ROSTER = {"ir": "on IR", "sus": "suspended", "pup": "on PUP", "nfi": "on NFI", "na": "not active", "away": "reported stepping away", "retired": "retired"}
 NOT_HEALTHY = OUT | set(OFF_ROSTER) | {"doubtful"}
 INACTIVE_LEAD = timedelta(minutes=35)
 UPGRADE_LEAD = timedelta(minutes=80)   # inactives come out ~90 minutes before kickoff
@@ -66,7 +66,12 @@ class League:
 
     def __init__(self, client: Any, league_id: str, now: datetime, seed: bool):
         from season_engine import SeasonResolver
+        from services.team_roster_state import jobs_client
 
+        # The service key can't use the signed-in owner's team-state read, so every app-roster read here (own_league.sync,
+        # held_players) went through the jobs RPC wrapper; without it they failed and fell back to Sleeper's rosters,
+        # which miss every app pickup and trade (a false "RB is empty" alert, 2026-12-27).
+        client = jobs_client(client)
         self.client, self.id, self.now, self.seed = client, league_id, now, seed
         season = SeasonResolver(client).get_active_season(league_id)
         self.season = int(season.season)
@@ -111,7 +116,12 @@ class League:
                                       expires_at=expires_at, seed=self.seed)
 
     def in_season(self) -> bool:
-        return _text(self.sleeper_league.get("status")) == "in_season"
+        """Our own schedule + playoff format (same rule as Home); Sleeper's status only when the schedule is missing."""
+        if getattr(self, "_live", None) is None:
+            rows = self.client.table("nfl_games").select("week,gameday").eq("season", self.season).execute().data or []
+            live = home.season_live(home.gameday_spans(rows), self.now.astimezone(home.HOME_TZ).date(), playoffs.last_week(self.rules))
+            self._live = live if live is not None else _text(self.sleeper_league.get("status")) in home.SLEEPER_SEASON_STATUSES
+        return self._live
 
     def games(self, week: int) -> list[dict[str, Any]]:
         return (self.client.table("nfl_games").select("gameday,gametime,home_team,away_team")
@@ -748,7 +758,7 @@ def run(client: Any, now: datetime) -> None:
             from pipeline.nfl_data.common import fetch_json
             CHANGES[:] = player_status.refresh(client, lambda url: fetch_json(url, timeout=30), now)
         except Exception as exc:
-            print(f"player status: failed ({type(exc).__name__})", flush=True)
+            print(f"player status: failed ({player_status.where(exc)})", flush=True)
     run_leagues(client, now, PRODUCERS)
 
 

@@ -62,6 +62,8 @@ TOOL_STATUS = {
     "get_owner_trade_profile": "Checking how that owner trades",
     "record_trade_response": "Noting how they answered",
     "get_schedule_outlook": "Grading the rest of the schedule",
+    "get_wr_slot_matchups": "Checking WR1/WR2 matchups",
+    "get_defense_game_log": "Pulling the defense's game log",
     "get_return_outlook": "Comparing his return with past players who had the same injury",
     "get_position_room": "Checking how his team splits the work",
     "get_nfl_moves": "Checking the latest NFL trades and signings",
@@ -203,7 +205,7 @@ def season_mode(sleeper_league_id: str | None, week: int, playoff_week: int | No
             status = fetch_sleeper_scoring(sleeper_league_id).get("status")
         except Exception:
             status = None
-    offseason = status is not None and status != "in_season"
+    offseason = status is not None and status not in ("in_season", "post_season")  # Sleeper says post_season in its playoffs
     end = (playoff_week or 15) - 1
     return offseason, (0.0 if offseason else max(0.0, min(1.0, (end - week + 1) / max(end, 1))))
 

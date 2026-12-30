@@ -166,6 +166,10 @@ def week_projections(client: Any, sleeper_id: str, season: int, week: int, ids: 
         cond = week_conditions(season_games(client, season), week, games) if games else {}
     except Exception:
         cond = {}
+    try:   # players ruled out since the feed's line last moved: 0 for them, part of their work to teammates (league_ai.vacated)
+        proj_lines = ruled_out_lines(client, proj_lines, games)
+    except Exception:
+        pass
     cal = projection_calibration(client, sleeper_id, season) if calibrate else {}
     adj = cal.get("adjust") or {}
     adjust = adj.get("players") or {} if int(adj.get("season") or 0) == int(season) and int(adj.get("week") or 0) == int(week) else {}
@@ -189,6 +193,29 @@ def week_projections(client: Any, sleeper_id: str, season: int, week: int, ids: 
         cal_lines = (cal.get("lines_played") or cal.get("lines")) if active else cal.get("lines")
         out[pid] = round(calibrate_points(base * factor, pos, cal.get("factors") or {}, cal_lines) * nudge, 1)
     return out
+
+
+def live_out_ids(client: Any) -> dict[str, str]:
+    """sleeper_id -> NFL team for every player our live status feed has Out / IR / PUP / NFI / suspended (1-minute cache)."""
+    from league_ai.vacated import OUT
+
+    def load() -> dict[str, str]:
+        rows = client.table("nfl_players").select("sleeper_id, team, injury_status").in_("injury_status", sorted(OUT)).limit(5000).execute().data or []
+        return {str(r["sleeper_id"]): team_code(r.get("team")) or "" for r in rows if r.get("sleeper_id")}
+    return cache.cached(("live_out_ids",), 60, load)
+
+
+def ruled_out_lines(client: Any, lines: dict[str, dict[str, Any]], games: dict[str, dict[str, Any]], today: Any = None) -> dict[str, dict[str, Any]]:
+    """The week's projection lines with every player ruled out for his game (kickoff within a few days) zeroed and part
+    of his work moved to his teammates at the position."""
+    from league_ai.vacated import counts_this_game, redistribute
+
+    out = [pid for pid, team in live_out_ids(client).items()
+           if pid in lines and counts_this_game((games.get(team_code(lines[pid].get("team")) or team) or {}).get("gameday"), today)]
+    if not out:
+        return lines
+    changed, _ = redistribute(lines, out)
+    return {**lines, **changed}
 
 
 def played(stats: dict[str, Any] | None) -> bool:

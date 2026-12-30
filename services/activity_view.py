@@ -77,6 +77,9 @@ def _side(side: Mapping[str, Any], me: str | None, played: bool) -> str:
         rows.append(f"<div class='tf-row'><div class='tf-dot'>PICK</div><div class='tf-name'>{_e(pk['label'])}{orig}</div></div>")
     if (side.get("faab") or 0) > 0:
         rows.append(f"<div class='tf-sub'>+{_money(side['faab'])} cap space</div>")
+    for y in side.get("cap_years") or []:
+        if y["amount"] > 0:
+            rows.append(f"<div class='tf-sub'>+{_money(y['amount'])} cap space in {y['season']}</div>")
     return (f"<div class='tf-side'><div class='tf-sidehead'><span class='tf-owner'>{who}</span><span class='tf-meta'>{' · '.join(meta)}</span></div>"
             + "".join(rows) + "</div>")
 

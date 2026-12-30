@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Mapping, Sequence
@@ -420,8 +421,10 @@ class OffseasonTransactionService:
         return self.release(
             player_id=resolved.player_id, league_team_id=resolved.league_team_id,
             season=resolved.active_season, dead_cap=float(resolved.dead_cap),
+            # A timestamp keeps the key unique: the same player can be dropped twice in one season (picked up again
+            # after an earlier drop), and the old key made the second drop fail as an idempotency conflict.
             idempotency_key=(f"manual-drop:{self.league_id}:{resolved.active_season}:"
-                             f"{resolved.player_id}"), notes=notes,
+                             f"{resolved.player_id}:{int(time.time())}"), notes=notes,
         )
 
     def release(self, *, player_id: str, league_team_id: str, season: int | None = None,

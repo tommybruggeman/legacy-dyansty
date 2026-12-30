@@ -34,7 +34,7 @@ export default function Market() {
   );
 }
 
-const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS' };
+const INJURY_SHORT: Record<string, string> = { questionable: 'Q', doubtful: 'D', out: 'OUT', ir: 'IR', pup: 'PUP', sus: 'SUS', away: 'AWAY', retired: 'RET' };
 const injuryLabel = (s: string) => INJURY_SHORT[s.toLowerCase()] ?? s.toUpperCase();
 const shortOwner = (name: string) => {
   const [first, last] = name.split(' ');
@@ -97,7 +97,7 @@ function MyMovesBar() {
 }
 
 // The button under the big number (Tommy, 2026-12-03, Market only): Bid on a free agent (Bid $6 ✓ once you have a
-// bid in, Add $1 on Sunday after the 3 AM run, Locked once his game kicks off), Drop on yours, Trade on anyone else's.
+// bid in, Add $1 Sunday after the 3 AM run and Monday, Locked once his game kicks off), Drop on yours, Trade on anyone else's.
 type Action = { label: string; tone: 'bid' | 'mine' | 'add' | 'drop' | 'trade' | 'closed' | 'locked'; onPress?: () => void };
 function ActionButton({ a }: { a: Action }) {
   const tone = styles[`act_${a.tone}` as const];

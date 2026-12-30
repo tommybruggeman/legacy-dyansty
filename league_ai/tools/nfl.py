@@ -13,6 +13,8 @@ from decimal import Decimal
 from typing import Any, Callable, Iterable, Mapping
 
 from league_ai import injury_outlook as io
+from league_ai import news_timeline
+from league_ai.receiver_slots import SLOTS, assign_slots, defense_game_log, defense_table, defense_vs_slots, receiver_split, tier
 from league_ai.nfl_data import _cached, add_weather, bye_weeks, current_week_from_games, defense_vs_position, matchup_label, matchup_note, season_games, season_stat_rows, team_code, total_multiplier, week_matchups, weather_text
 from league_ai.team_context import schedule_outlook, team_context
 from league_ai.tools import ToolRegistry, ToolSpec
@@ -154,7 +156,39 @@ class NflData:
                                                      "opponent_offense": ctx.offense_text(opp), "opponent_rest": ctx.rest_text(opp)}.items() if v}
         if rating:
             out["defense_vs_position"] = {"rank_toughest_first": f"{rating['rank']} of {rating['teams']}", "ppr_allowed_per_game": rating["ppg_allowed"], "games": rating["games"], "label": matchup_label(rating)}
+        if pos == "WR" and gsis_id:
+            slot_view = self.wr_slot_this_week(season, gsis_id, game["opponent"])
+            if slot_view:
+                out["defense_vs_his_wr_slot"] = slot_view
         return out
+
+    def wr_slots(self, season: int) -> tuple[list[dict[str, Any]], dict[tuple[str, str], dict[str, Any]]]:
+        """This season's WR rows tagged WR1/WR2/WR3 per game, and each defense's points allowed to each slot."""
+        rows = season_stat_rows(self.client, season)
+        memo = getattr(self, "_wr_slot_memo", None)
+        if memo and memo[0] == season and memo[1] is rows:
+            return memo[2], memo[3]
+        slotted = assign_slots(rows)
+        dvs = defense_vs_slots(slotted)
+        self._wr_slot_memo = (season, rows, slotted, dvs)
+        return slotted, dvs
+
+    def wr_slot_this_week(self, season: int, gsis_id: str, opponent: str) -> dict[str, Any] | None:
+        try:
+            slotted, dvs = self.wr_slots(season)
+        except Exception:
+            return None
+        mine = [r for r in slotted if str(r.get("gsis_id")) == str(gsis_id)]
+        if not mine:
+            return None
+        split = receiver_split(slotted, dvs, gsis_id)
+        slot = split.get("usual_slot")
+        d = dvs.get((team_code(opponent), slot)) if slot in SLOTS else None
+        if not d:
+            return None
+        return {"his_usual_slot": slot, "rank_toughest_first": f"{d['rank_toughest_first']} of {d['teams']}", "ppr_allowed_to_slot_pg": d["ppr_allowed_pg"],
+                "vs_league_avg": d["vs_league_avg"], "matchup": tier(d["rank_toughest_first"], d["teams"]),
+                "note": "context only, not in the projection"}
 
     # ---- players ---------------------------------------------------------
     def find_players(self, name: str, position: str | None = None, limit: int = 5) -> list[dict[str, Any]]:
@@ -418,7 +452,7 @@ class NflData:
             position=p.get("position"), injury=injury, official_status=(official or {}).get("report_status") or latest_day.get("game_status"),
             official_practice=latest_day.get("practice") or (official or {}).get("practice_status"),
             sleeper_status=p.get("injury_status") or (p.get("status") if str(p.get("status") or "").lower() in ("injured reserve", "physically unable to perform") else None),
-            sleeper_practice=p.get("practice_participation"), espn_status=(raw or {}).get("status"), return_date=(raw or {}).get("return_date"), game_date=gameday,
+            sleeper_practice=p.get("practice_participation"), espn_status=(raw or {}).get("status"), return_date=news_timeline.return_date(self.news_return(p, raw or {})) or (raw or {}).get("return_date"), game_date=gameday,
             comments=io.comment_signal((raw or {}).get("short_comment"), (raw or {}).get("long_comment"), p.get("practice_description")), rates=self.play_rates(),
             absence=typical, games_missed_so_far=int(open_ep["games_missed"]) if open_ep else None)
         if out:
@@ -428,6 +462,18 @@ class NflData:
             if typical:
                 out["typical_time_missed"] = f"{typical['median_games_missed']:g} games median ({typical['middle_half']}) for a {injury} across {typical['absences']} {typical['scope']}"
         return out
+
+    def news_return(self, p: Mapping[str, Any], espn: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+        """When the latest news (coach / reporter timeline) says he's due back, as his team's game week. None when it says nothing."""
+        raw = espn if espn is not None else self._espn_row(p)
+        season = self.schedule_season()
+        if not raw or not season or not p.get("team") or not news_timeline.is_hurt(p.get("injury_status"), raw.get("status")):
+            return None
+        try:
+            return news_timeline.read(raw.get("short_comment"), raw.get("long_comment"), raw.get("reported_at"),
+                                      season_games(self.client, season), p.get("team"), code=team_code)
+        except Exception:
+            return None
 
     def _espn_row(self, p: Mapping[str, Any]) -> dict[str, Any] | None:
         try:
@@ -703,6 +749,21 @@ def tool_get_nfl_moves(data: NflData, days: int = 14, nfl_team: str | None = Non
             "note": "NFL team changes seen on the hourly ESPN roster check and Sleeper's daily player file; 'seen' is the date we first saw the move." if out
             else "No NFL team moves logged in that window."}
 
+LIVE_SOURCE = "our live status feed (team injury reports and inactives, checked every minute): the latest word on whether he plays"
+
+
+def with_live_status(report: Mapping[str, Any], live: Any) -> dict[str, Any]:
+    """ESPN's injury row (refreshed a few times a day) with its status replaced by our live feed's when they differ,
+    so a player ruled out after the last refresh reads Out (Tommy, 2026-12-13: the GM missed Swift being ruled out)."""
+    out = dict(report)
+    live = str(live or "").strip()
+    if live and live.lower() != str(out.get("status") or "").strip().lower():
+        out["earlier_status"] = out.get("status")
+        out["status"] = live
+        out["status_source"] = LIVE_SOURCE
+    return out
+
+
 def _profile_dict(data: NflData, p: dict[str, Any], include_market: bool = True) -> dict[str, Any]:
     out = {
         "sleeper_id": p.get("sleeper_id"),
@@ -731,9 +792,21 @@ def _profile_dict(data: NflData, p: dict[str, Any], include_market: bool = True)
             out["depth_chart"] = f"not set yet on his new team ({move['to_team']})" if move.get("to_team") else None
     injury = data.injury(p.get("sleeper_id"), p.get("full_name"))
     if injury:
-        out["injury_report"] = injury
+        out["injury_report"] = with_live_status(injury, p.get("injury_status"))
+        news = data.news_return(p)
+        if news:
+            out["injury_report"]["news_timeline"] = news
     elif p.get("injury_status"):
-        out["injury_report"] = {"status": p.get("injury_status"), "injury": out["injury_note"], "estimated_return": None, "source": "Sleeper only (not on ESPN's current report)"}
+        out["injury_report"] = {"status": p.get("injury_status"), "injury": out["injury_note"], "estimated_return": None, "source": LIVE_SOURCE}
+    if str(p.get("injury_status") or "") in ("Away", "Retired"):
+        from api import player_news
+        news = player_news.for_player(data.client, str(p.get("sleeper_id"))) if p.get("injury_status") == "Away" else None
+        out["stepping_away"] = {
+            "status": p.get("injury_status"),
+            "meaning": ("on the NFL's retired list" if p.get("injury_status") == "Retired" else
+                        "reported stepping away from football / away from his team; not an injury and not official until his team files it"),
+            "headlines": (news or {}).get("headlines") or [],
+        }
     if injury or p.get("injury_status"):
         play = data.play_outlook(p)
         if play:
@@ -763,16 +836,19 @@ def tool_get_injury_report(data: NflData, name: str, position: str | None = None
         "name": p.get("full_name"),
         "position": p.get("position"),
         "nfl_team": p.get("team"),
-        "sleeper_status": {"status": p.get("injury_status"), "body_part": p.get("injury_body_part"), "note": p.get("injury_notes"), "nfl_status": p.get("status"), "as_of": str(p.get("refreshed_at") or "")[:16]},
-        "current": current or "not on ESPN's current injury report",
+        "status_now": {"status": p.get("injury_status") or "Healthy", "body_part": p.get("injury_body_part"), "note": p.get("injury_notes"), "nfl_status": p.get("status"), "source": LIVE_SOURCE},
+        "current": with_live_status(current, p.get("injury_status")) if current else "not on ESPN's current injury report",
         "practice_this_week": data.practice_this_week(p),
         "history": data.practice_history(p.get("sleeper_id"), p.get("gsis_id")),
         "how_to_read": "practice_this_week is this week's report day by day (DNP / Limited / Full) and is the best short-term signal: a DNP -> Limited -> Full trend means he's trending to play; "
-                       "history.this_season_weekly is only each past week's final practice. estimated_return is ESPN's projection and moves; weeks_out per season shows durability. "
+                       "history.this_season_weekly is only each past week's final practice. estimated_return is ESPN's projection and moves; news_timeline is the return timeline read from the latest coach / reporter news (week of his first game back) and wins over estimated_return when they differ; weeks_out per season shows durability. "
                        "chance_to_play_this_week is built from how often players with the same tag and practice actually played, nudged by the news, ESPN's return date and the usual recovery time.",
     }
+    news = data.news_return(p) if current else None
+    if news:
+        out["news_timeline"] = news
     if p.get("injury_start_date") or p.get("practice_participation"):
-        out["sleeper_status"].update({"injury_since": p.get("injury_start_date"), "practice": p.get("practice_participation"), "practice_note": p.get("practice_description")})
+        out["status_now"].update({"injury_since": p.get("injury_start_date"), "practice": p.get("practice_participation"), "practice_note": p.get("practice_description")})
     play = data.play_outlook(p)
     if play:
         out["chance_to_play_this_week"] = {k: play[k] for k in ("chance_to_play", "verdict", "factors", "typical_time_missed") if play.get(k)}
@@ -795,9 +871,10 @@ def tool_get_return_outlook(data: NflData, name: str, position: str | None = Non
     espn = data._espn_row(p)
     injury = (ep or {}).get("injury") or io.injury_key((espn or {}).get("injury_type") or p.get("injury_body_part"))
     out: dict[str, Any] = {"name": p.get("full_name"), "position": pos, "nfl_team": p.get("team"), "week": week,
-                           "injury_now": {k: v for k, v in {"sleeper_status": p.get("injury_status") or p.get("status"), "body_part": injury, "espn_status": (espn or {}).get("status"),
+                           "injury_now": {k: v for k, v in {"status_now": p.get("injury_status") or p.get("status"), "body_part": injury, "espn_status": (espn or {}).get("status"),
                                                               "espn_detail": (espn or {}).get("detail"), "espn_estimated_return": (espn or {}).get("return_date"),
-                                                              "latest_news": (espn or {}).get("short_comment"), "practice": p.get("practice_participation")}.items() if v}}
+                                                              "latest_news": (espn or {}).get("short_comment"), "practice": p.get("practice_participation"),
+                                                              "news_timeline": data.news_return(p, espn) if espn else None}.items() if v}}
     if not ep:
         out["note"] = "No absence on file for him (the nightly injury history may not have run yet, or he hasn't missed a game). Comps below use his listed injury."
     else:
@@ -1219,6 +1296,60 @@ def tool_simulate_trade(data: NflData, sides: list[dict[str, Any]]) -> dict[str,
     return result
 
 
+def tool_get_wr_slot_matchups(data: NflData, name: str | None = None, defense: str | None = None, season: int | None = None) -> dict[str, Any]:
+    """WR1/WR2/WR3 splits: a receiver's points by how tough each opponent was against his slot, or a defense's points allowed per slot."""
+    season = int(season or data.schedule_season() or 0)
+    if not season:
+        return {"error": "No NFL season loaded."}
+    slotted, dvs = data.wr_slots(season)
+    if not dvs:
+        return {"error": f"No {season} WR stats on file yet."}
+    out: dict[str, Any] = {"season": season, "how_to_read": (
+        "Slots are per game: an offense's WRs who played are ordered by season targets per game with that team (WR1 = top-volume receiver who suited up). "
+        "rank_toughest_first 1 = fewest PPR points allowed to that slot. tough = top 10, soft = bottom 10. ppr is generic full-PPR from nflverse; "
+        "league_points / league_ppg are this league's own scoring. Small samples: a few games per tier, touchdowns swing them.")}
+    if name:
+        matches = data.find_players(name, "WR", limit=1)
+        if not matches:
+            return {"error": f"No NFL player found matching '{name}'."}
+        p = matches[0]
+        if str(p.get("position") or "").upper() != "WR":
+            return {"error": f"{p.get('full_name')} is a {p.get('position')}; slot splits are for WRs."}
+        lw = dict(data.league_points(str(p.get("sleeper_id") or ""), season)) if p.get("sleeper_id") else {}
+        split = receiver_split(slotted, dvs, str(p.get("gsis_id") or ""), lw)
+        if not split:
+            return {"error": f"No {season} games on file for {p.get('full_name')}."}
+        out["player"] = {"name": p.get("full_name"), "nfl_team": p.get("team"), **split}
+        if not defense:
+            ctx_week = data.this_week(p.get("team"), "WR", p.get("gsis_id"))
+            if ctx_week and ctx_week.get("defense_vs_his_wr_slot"):
+                out["this_week"] = {"matchup": ctx_week.get("matchup"), **ctx_week["defense_vs_his_wr_slot"]}
+    if defense:
+        out["defenses"] = defense_table(dvs, team_code(defense))
+        if not out["defenses"]:
+            out["error"] = f"No {season} games on file for defense '{defense}'."
+    elif not name:
+        out["defenses"] = defense_table(dvs)
+    return out
+
+
+def tool_get_defense_game_log(data: NflData, defense: str, positions: list[str] | None = None, last_n: int = 5, season: int | None = None) -> dict[str, Any]:
+    """One defense's game-by-game log of who it faced at each position slot (QB1, RB1/RB2, WR1-3, TE1/TE2) and what they scored."""
+    season = int(season or data.schedule_season() or 0)
+    if not season:
+        return {"error": "No NFL season loaded."}
+    d = team_code(defense)
+    wanted = [str(p).upper() for p in (positions or ["QB", "RB", "WR", "TE"])]
+    log = defense_game_log(season_stat_rows(data.client, season), d, wanted, max(1, min(int(last_n or 5), 17)))
+    if not log:
+        return {"error": f"No {season} games on file for defense '{defense}'."}
+    return {"defense": d, "season": season, **log, "how_to_read": (
+        "Slots are per game: RB1/QB1 is the back/passer with the most volume in that game (carries + targets, dropbacks); WR/TE slots follow season "
+        "targets per game with that team, so when a starter sits, his replacement is that game's WR1. ppr is generic full-PPR from nflverse (not this league's scoring); "
+        "a 0.0 with no player means that offense had no second back/third receiver that day. rank_toughest_first 1 = fewest points allowed to that slot. "
+        "last_N is that defense's most recent N games.")}
+
+
 def build_registry(client: Any, *, league_state: Mapping[str, Any], salary_cap: Any = 225, dead_cap_pct: float = 50.0, extra: Iterable[ToolSpec] = (),
                    week_projection: Callable[[list[Mapping[str, Any]]], dict[str, float]] | None = None) -> ToolRegistry:
     data = NflData(client, league_state=league_state, salary_cap=salary_cap, dead_cap_pct=dead_cap_pct)
@@ -1309,6 +1440,25 @@ def build_registry(client: Any, *, league_state: Mapping[str, Any], salary_cap: 
         {"type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}}, "through_week": {"type": "integer", "description": "last week to include (default 17)"},
                                           "playoff_start_week": {"type": "integer", "description": "first fantasy playoff week (see This week context; default 15)"}}, "required": ["names"]},
         lambda names, through_week=None, playoff_start_week=15: tool_get_schedule_outlook(data, names, through_week, playoff_start_week),
+    ))
+    reg.register(ToolSpec(
+        "get_wr_slot_matchups",
+        "WR1/WR2/WR3 matchup splits from our own stats. With name: the receiver's usual slot, his game log with each opponent's rank against the slot he played, "
+        "and his points vs tough/middle/soft defenses for that slot, plus this week's opponent vs his slot. With defense: that defense's points allowed to WR1, WR2 and WR3. "
+        "With neither: every defense, softest vs WR2 first. Use for 'which teams are bad against WR2s', 'does he do better against weak defenses' and slot-specific matchup questions.",
+        {"type": "object", "properties": {"name": {"type": "string", "description": "a WR"}, "defense": {"type": "string", "description": "NFL team code, e.g. BAL"},
+                                          "season": {"type": "integer", "description": "default this season"}}},
+        lambda name=None, defense=None, season=None: tool_get_wr_slot_matchups(data, name, defense, season),
+    ))
+    reg.register(ToolSpec(
+        "get_defense_game_log",
+        "One NFL defense's game-by-game log by position slot this season: each week, who it faced as QB1, RB1/RB2, WR1/WR2/WR3 and TE1/TE2 and what they scored, "
+        "with season and last-N-games averages per slot and the league rank vs that slot. Use for 'how have RB1s done against CAR', 'what has this defense allowed lately' and trend questions about a defense.",
+        {"type": "object", "properties": {"defense": {"type": "string", "description": "NFL team code, e.g. CAR"},
+                                          "positions": {"type": "array", "items": {"type": "string"}, "description": "QB/RB/WR/TE (default all)"},
+                                          "last_n": {"type": "integer", "description": "recent games to average (default 5)"},
+                                          "season": {"type": "integer", "description": "default this season"}}, "required": ["defense"]},
+        lambda defense, positions=None, last_n=5, season=None: tool_get_defense_game_log(data, defense, positions, last_n, season),
     ))
     for spec in extra:
         reg.register(spec)
