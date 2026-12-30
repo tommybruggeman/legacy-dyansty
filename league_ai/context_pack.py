@@ -190,7 +190,7 @@ def _roster_table(rows: list[Mapping[str, Any]], season: int = 0) -> str:
             lines.append(f"| {_text(r.get('player_name'))} | {_text(r.get('pos')) or '?'} | n/a | n/a | n/a | no contract in app | {' '.join(flags + ['NO CONTRACT'])} |")
             continue
         if r.get("option_salary"):
-            flags.append(f"option {_fmt_money(r.get('option_salary'))}")
+            flags.append(f"option {_fmt_money(r.get('option_salary'))} after {_thru(r, season)}")
         lines.append(
             f"| {_text(r.get('player_name'))} | {_text(r.get('pos')) or '?'} | {_fmt_money(r.get('cap_hit'))} | "
             f"{r.get('contract_years_left', '?')} | {_thru(r, season)} | {ctype or acq or ''} | {' '.join(flags)} |"
@@ -318,7 +318,7 @@ def build_league_pack(inputs: PackInputs) -> str:
             outlook = {}
     parts.append("## Rosters and contracts (cap hit is this season's charge after retained salary)\n"
                  f"Thru = the last season he is under contract (taxi seasons already added). A player with Thru {inputs.season} is gone from "
-                 f"the team at the next rollover unless his row shows 'option $X': that rookie team option keeps him for $X a season "
+                 f"the team at the next rollover unless his row shows 'option $X after <year>': that rookie team option keeps him for $X a season "
                  f"(the option years in the rules), the owner's call by the rollover deadline. So a team's {int(inputs.season) + 1} roster = "
                  f"players with Thru {int(inputs.season) + 1} or later, plus any options it picks up, plus its rookie picks and free agents it "
                  "adds. The 'next season' line under each team sums this up; use query_league_data (team_seasons, contracts) for later seasons.\n"
