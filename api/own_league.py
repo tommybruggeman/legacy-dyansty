@@ -39,18 +39,18 @@ LOSER_LAYOUTS: dict[int, list[tuple[int, int, Any, Any, int | None]]] = {
     2: [(1, 1, 1, 2, 1)],
     4: [(1, 1, 1, 4, None), (1, 2, 2, 3, None), (2, 3, ("w", 1), ("w", 2), 1), (2, 4, ("l", 1), ("l", 2), 3)],
     # Legacy (teams 5-10): week 1 7v10 and 8v9 with 5 and 6 on a bye; week 2 5 v the 8/9 winner and 6 v the 7/10
-    # winner, while the two week-1 losers start ONE two-week 9th place game (weeks 2-3, see LOSER_SPANS: Tommy,
-    # 2026-11-22, so nobody plays a dead game or a rematch); week 3 the 5th and 7th place games.
+    # winner, with the two week-1 losers on a bye; week 3 the 5th, 7th and 9th place games. Every consolation game is
+    # one week (Tommy, 2027-01-01; replaces the two-week 9th place game picked 2026-11-22).
     6: [(1, 1, 3, 6, None), (1, 2, 4, 5, None),
-        (2, 3, 1, ("w", 2), None), (2, 4, 2, ("w", 1), None), (2, 5, ("l", 1), ("l", 2), 5),
-        (3, 6, ("w", 3), ("w", 4), 1), (3, 7, ("l", 3), ("l", 4), 3)],
+        (2, 3, 1, ("w", 2), None), (2, 4, 2, ("w", 1), None),
+        (3, 6, ("w", 3), ("w", 4), 1), (3, 7, ("l", 3), ("l", 4), 3), (3, 5, ("l", 1), ("l", 2), 5)],
     8: [(1, 1, 1, 8, None), (1, 2, 4, 5, None), (1, 3, 3, 6, None), (1, 4, 2, 7, None),
         (2, 5, ("w", 1), ("w", 2), None), (2, 6, ("w", 3), ("w", 4), None), (2, 7, ("l", 1), ("l", 2), None), (2, 8, ("l", 3), ("l", 4), None),
         (3, 9, ("w", 5), ("w", 6), 1), (3, 10, ("l", 5), ("l", 6), 3), (3, 11, ("w", 7), ("w", 8), 5), (3, 12, ("l", 7), ("l", 8), 7)],
 }
 
 # Loser-bracket games that last more than one round: {teams: {match: rounds}}. Its score is the total over its weeks.
-LOSER_SPANS: dict[int, dict[int, int]] = {6: {5: 2}}
+LOSER_SPANS: dict[int, dict[int, int]] = {}
 
 # App matchup ids for loser-bracket games sit above the winners bracket's, so the two never share one.
 LOSER_MATCHUP_OFFSET = 100
