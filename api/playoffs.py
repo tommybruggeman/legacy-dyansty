@@ -325,7 +325,8 @@ def legacy_games(view: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         teams = []
         for t in g["teams"]:
-            leg = t["legs"][view["leg"] - 1] if view["leg"] - 1 < len(t["legs"]) else None
+            i = g["weeks"].index(view["week"]) if view["week"] in g["weeks"] else len(t["legs"]) - 1  # the game's own week
+            leg = t["legs"][i] if 0 <= i < len(t["legs"]) else None
             teams.append({"roster_id": t["roster_id"], "name": t["name"], "score": round(t["score"], 2),
                           "rank": t["seed"] or 0, "top5": False, "avatar": t.get("avatar"), "record": t.get("record"),
                           "week_score": leg})
