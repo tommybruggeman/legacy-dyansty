@@ -220,7 +220,13 @@ def playoff_game(view: dict[str, Any] | None) -> dict[str, Any] | None:
     game = next((g for g in [*view.get("games", []), *view.get("losers", [])] if g.get("mine")), None)
     if not game:
         return None
-    leg = int(view.get("leg") or 1)
+    # The game's own weeks, not the title round's: consolation games are one week even while the final is in its
+    # second week, so only a game that really spans weeks carries points from an earlier one (Tommy, 2027-01-01).
+    gw = list(game.get("weeks") or [])
+    if view.get("week") in gw:
+        leg, legs = gw.index(view["week"]) + 1, len(gw)
+    else:
+        leg, legs = int(view.get("leg") or 1), int(view.get("legs") or 1)
     sides = [t for t in game["teams"] if t.get("roster_id")]
     me = next((t for t in sides if t.get("is_me")), None)
     if not me:
@@ -233,7 +239,7 @@ def playoff_game(view: dict[str, Any] | None) -> dict[str, Any] | None:
         carry = round(sum(p for p in (t.get("legs") or [])[:leg - 1] if p is not None), 2)
         return {"roster_id": t["roster_id"], "name": t["name"], "score": t["score"], "avatar": t.get("avatar"), "seed": t.get("seed"), "carry": carry}
 
-    return {"label": game["label"], "bracket": game["bracket"], "leg": leg, "legs": int(view.get("legs") or 1),
+    return {"label": game["label"], "bracket": game["bracket"], "leg": leg, "legs": legs,
             "matchup_id": game.get("matchup_id"), "state": game.get("state"), "me": side(me), "them": side(them)}
 
 

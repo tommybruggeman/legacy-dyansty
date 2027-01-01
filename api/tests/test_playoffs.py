@@ -212,3 +212,21 @@ def test_game_rows_by_id_or_by_two_teams():
     assert [r["roster_id"] for r in game_pairs.game_rows(week_rows, 2)] == [3, 4]
     assert [r["roster_id"] for r in game_pairs.game_rows(week_rows, game_pairs.pair_id(6, 5))] == [6, 5]
     assert game_pairs.rosters_of(103) is None and game_pairs.rosters_of(game_pairs.PAIR_BASE + 505) is None
+
+
+def test_home_consolation_game_in_final_week_two_is_one_week():
+    # Legacy: semis week 15, two-week final 16-17. Week 17's 7th place game is one week, so Home must not carry a
+    # "week 1" score (it used to add this week's points twice and say "Week 2 of 2 · round total").
+    from api import home
+    rules = playoffs.rules_of({"playoff_teams": 4, "playoff_week_start": 15, "playoff_round_weeks": 3, "loser_bracket": True})
+    v = view(17, 17, 16, me=7, rules=rules)
+    assert (v["leg"], v["legs"]) == (2, 2)  # the title game is in its second week
+    g = home.playoff_game(v)
+    assert g["label"] == "7th place" and (g["leg"], g["legs"]) == (1, 1)
+    assert g["me"]["carry"] == 0 and g["them"]["carry"] == 0
+    assert g["me"]["score"] == 93  # week 17 only
+    # The two-week 9th place game still carries week 16.
+    ninth = home.playoff_game(view(17, 17, 16, me=10, rules=rules))
+    assert ninth["label"] == "9th place" and (ninth["leg"], ninth["legs"]) == (2, 2) and ninth["me"]["carry"] == 90
+    legacy = {tuple(t["roster_id"] for t in c["teams"]): [t["week_score"] for t in c["teams"]] for c in playoffs.legacy_games(v)}
+    assert legacy[(8, 7)] == [92, 93]
