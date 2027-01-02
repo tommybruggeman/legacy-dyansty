@@ -46,15 +46,15 @@ def test_two_week_rounds_add_up_and_name_the_winner():
     assert [t["roster_id"] for t in final["teams"]] == [4, 2] and final["label"] == "Championship"
     assert v["games"][0] is final  # the title game always comes first
     assert final["state"] == "live"
-    # Loser bracket: week 15 7v10 and 8v9, week 16 5 v 8 and 6 v 7 (and 10 v 9 starts the 9th place game), week 17 5th/7th.
-    week16 = [tuple(t.get("roster_id") for t in g["teams"]) for g in view(16, 16, 15)["losers"]]
-    assert week16 == [(5, 8), (6, 7), (10, 9)]
+    # Loser bracket: week 15 7v10 and 8v9, week 16 5 v 8 and 6 v 7 (10 and 9 on a bye), week 17 5th/7th/9th.
+    v16 = view(16, 16, 15)
+    week16 = [tuple(t.get("roster_id") for t in g["teams"]) for g in v16["losers"]]
+    assert week16 == [(5, 8), (6, 7)] and sorted(b["roster_id"] for b in v16["byes"]) == [9, 10]
     week17 = [(g["label"], tuple(t.get("roster_id") for t in g["teams"])) for g in v["losers"]]
     assert week17 == [("5th place", (5, 6)), ("7th place", (8, 7)), ("9th place", (10, 9))]
-    # The week-15 losers play one two-week 9th place game (weeks 16-17), scored over both weeks.
+    # Every consolation game is one week (Tommy, 2027-01-01), the 9th place game too.
     ninth = next(g for g in v["losers"] if g["label"] == "9th place")
-    assert ninth["weeks"] == [16, 17] and all(len(t["legs"]) == 2 for t in ninth["teams"])
-    assert next(g for g in view(16, 16, 15)["losers"] if g["teams"][0].get("roster_id") == 10)["label"] == "9th place"
+    assert ninth["weeks"] == [17] and all(len(t["legs"]) == 1 for t in ninth["teams"])
 
 
 def test_format_is_ours_from_settings():
@@ -131,7 +131,6 @@ def test_consolation_games_say_what_they_decide():
     assert week15[(7, 10)] == {"win": "Win: play for 5th–8th", "lose": "Lose: 9th place game"}
     week16 = view(16, 16, 15)["losers"]
     assert week16[0]["stakes"] == {"win": "Win: 5th place game", "lose": "Lose: 7th place game"}
-    assert next(g for g in week16 if g["label"] == "9th place")["stakes"] is None
 
 
 def test_projections_add_banked_weeks_and_byes():
@@ -140,9 +139,9 @@ def test_projections_add_banked_weeks_and_byes():
     playoffs.add_projections(v, proj)
     t = next(g for g in v["games"] if g["place"] == 1)["teams"][0]
     assert t["proj"] == round(t["legs"][0] + 100.0, 1)  # week 17 points banked + week 18 projection
-    v16 = view(16, 16, 15)
-    playoffs.add_projections(v16, proj)
-    ninth = next(g for g in v16["losers"] if g["label"] == "9th place")
+    v17 = view(17, 17, 16)
+    playoffs.add_projections(v17, proj)
+    ninth = next(g for g in v17["losers"] if g["label"] == "9th place")
     assert all(t["proj"] == 100.0 for t in ninth["teams"])
 
 
@@ -225,8 +224,7 @@ def test_home_consolation_game_in_final_week_two_is_one_week():
     assert g["label"] == "7th place" and (g["leg"], g["legs"]) == (1, 1)
     assert g["me"]["carry"] == 0 and g["them"]["carry"] == 0
     assert g["me"]["score"] == 93  # week 17 only
-    # The two-week 9th place game still carries week 16.
     ninth = home.playoff_game(view(17, 17, 16, me=10, rules=rules))
-    assert ninth["label"] == "9th place" and (ninth["leg"], ninth["legs"]) == (2, 2) and ninth["me"]["carry"] == 90
+    assert ninth["label"] == "9th place" and (ninth["leg"], ninth["legs"]) == (1, 1) and ninth["me"]["carry"] == 0
     legacy = {tuple(t["roster_id"] for t in c["teams"]): [t["week_score"] for t in c["teams"]] for c in playoffs.legacy_games(v)}
     assert legacy[(8, 7)] == [92, 93]
